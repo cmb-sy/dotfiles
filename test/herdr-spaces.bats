@@ -131,6 +131,8 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   # Rows: 1 heading, 2 one, 3 two.
   panel_run 'j' '\r' '\x1b[<0;5;2M'
   [ "$(grep '^tab focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "tab focus w1:t2|tab focus w1:t1|" ]
+  # Focus ends on the Claude pane right of the list.
+  grep -qxF "pane focus --direction right --pane w1:pm" "$TEST_TMPDIR/calls"
   # The pane goes along: moved beside the agent pane, then swapped to its left.
   grep -qxF "pane move w1:pk --tab w1:t2 --split right --target-pane w1:p2 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
   # herdr renames a moved pane; the swap and the next move use the new id.

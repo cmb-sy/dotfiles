@@ -243,6 +243,10 @@ def follow(tab):
             me = ME["id"] = text(((moved.get("move_result") or {}).get("pane") or {}).get("pane_id")) or me
             herdr("pane", "swap", "--source-pane", me, "--target-pane", pid)
         herdr("tab", "focus", tab)
+        # Then the Claude pane right of this list, so typing goes to it; on the
+        # tab already shown this is all Enter visibly does.
+        if me:
+            herdr("pane", "focus", "--direction", "right", "--pane", me)
     except HerdrError:
         pass
 
