@@ -114,7 +114,8 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   said s3 120
   panel_run
   rows="$(printf '%s\n' "$plain" | grep -v '^ *│ *$' | grep -E 'alpha|beta|修正|作業|old' | sed -E 's/ +│$//; s/ +/ /g; s/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/*/' | tr '\n' '|')"
-  [ "$rows" = " beta| * 作業 B 2m| alpha| ○ 修正 A 1h|" ]
+  # Newest first; tab names keep their marker emoji; no times.
+  [ "$rows" = " beta| * 作業 B| alpha| ○ 🔥修正 A|" ]
   # A line down the right edge only.
   [ "$(printf '%s\n' "$plain" | grep -c '│$')" -ge 5 ]
   [ "$(printf '%s' "$output" | grep -c -e '╭' -e '╰')" -eq 0 ]

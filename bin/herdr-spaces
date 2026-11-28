@@ -163,8 +163,8 @@ def spaces():
         tid = text(tab.get("tab_id"))
         if tid not in tabs_at:
             continue
-        # The tab name as the issue board shows it: no leading marker emoji.
-        name = re.sub(r"^\W+", "", clean(text(tab.get("label")))).strip() or tid
+        # The tab name with its marker emoji, as herdr shows it.
+        name = clean(text(tab.get("label"))).strip() or tid
         state = text(tab.get("agent_status"))
         groups.setdefault(text(tab.get("workspace_id")), []).append((tid, name, state, tabs_at[tid]))
     out = []
@@ -173,15 +173,6 @@ def spaces():
         out.append((names.get(wid) or wid, tabs[0][3], tabs))
     out.sort(key=lambda x: -x[1])
     return out
-
-
-def ago(at, t):
-    d = max(int(t - at), 0)
-    if d < 60:
-        return "now"
-    if d < 3600:
-        return "%dm" % (d // 60)
-    return "%dh" % (d // 3600)
 
 
 def width(s):
@@ -205,23 +196,20 @@ SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 def rows(found, chosen, room, t, tick=0):
     # (display rows, {row index: tab index}): each space as a heading over its
-    # tabs; a tab row is its state mark, name and age, the cursor row reversed.
+    # tabs; a tab row is its state mark and name, the cursor row reversed.
     out, hits, n = [], {}, 0
     for label, _, tabs in found:
         if out:
             out.append("")
         out.append("\x1b[%sm%s\x1b[0m" % (SPACE, cut(label, room)))
-        for _, name, state, at in tabs:
-            when = ago(at, t)
+        for _, name, state, _ in tabs:
             mark = SPINNER[tick % len(SPINNER)] if state == "working" else STATE_MARK.get(state, "·")
-            name = cut(name, max(room - 4 - len(when), 1))
-            gap = " " * max(room - 3 - width(name) - len(when), 1)
+            name = cut(name, max(room - 3, 1))
             hits[len(out)] = n
             if n == chosen:
-                out.append("\x1b[%sm %s %s%s%s\x1b[0m" % (CURSOR, mark, name, gap, when))
+                out.append("\x1b[%sm %s %s%s\x1b[0m" % (CURSOR, mark, name, " " * max(room - 3 - width(name), 0)))
             else:
-                out.append(" \x1b[%sm%s\x1b[0m %s%s\x1b[90m%s\x1b[0m" % (
-                    STATE_STYLE.get(state, "90"), mark, name, gap, when))
+                out.append(" \x1b[%sm%s\x1b[0m %s" % (STATE_STYLE.get(state, "90"), mark, name))
             n += 1
     return (out or ["\x1b[90mNothing ran today\x1b[0m"]), hits
 
