@@ -22,6 +22,7 @@ case "\$1 \$2" in
   "workspace list") printf '%s' "\${FAKE_WS:-}" ;;
   "tab list") printf '%s' "\${FAKE_TABS:-}" ;;
   "pane run") ;;
+  "pane move") printf '{"result":{"move_result":{"pane":{"pane_id":"%s:pm"}}}}' "\${5%%:*}" ;;
   *) printf '{"result":{"type":"ok"}}' ;;
 esac
 EOF
@@ -119,7 +120,8 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   [ "$(printf '%s' "$output" | grep -c -e '╭' -e '╰')" -eq 0 ]
 }
 
-@test "panel: j と Enter で次のタブへ移り、クリックしたタブへも移る" {
+@test "panel: j と Enter で次のタブへ移り、クリックしたタブへも移り、一覧もついていく" {
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"}]}}'
   export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha"}]}}'
   export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle),$(tab w1:t2 two idle)]}}"
   export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
@@ -128,6 +130,11 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   # Rows: 1 heading, 2 one, 3 two.
   panel_run 'j' '\r' '\x1b[<0;5;2M'
   [ "$(grep '^tab focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "tab focus w1:t2|tab focus w1:t1|" ]
+  # The pane goes along: moved beside the agent pane, then swapped to its left.
+  grep -qxF "pane move w1:pk --tab w1:t2 --split right --target-pane w1:p2 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
+  # herdr renames a moved pane; the swap and the next move use the new id.
+  grep -qxF "pane swap --source-pane w1:pm --target-pane w1:p2" "$TEST_TMPDIR/calls"
+  grep -qxF "pane move w1:pm --tab w1:t1 --split right --target-pane w1:p1 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
 }
 
 @test "panel: 今日動いたものが無ければそう出す" {

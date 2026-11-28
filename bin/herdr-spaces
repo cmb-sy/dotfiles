@@ -234,6 +234,31 @@ def edged(body, cols, height):
             "\x1b[%sm│\x1b[0m" % BORDER for r in body]
 
 
+# This pane's id. herdr gives a moved pane a new one, so it is kept here
+# rather than read from $HERDR_PANE_ID, which stays at the first.
+ME = {"id": os.environ.get("HERDR_PANE_ID") or ""}
+
+
+def follow(tab):
+    # Go to the tab and take this pane along, left of its agent pane, so the
+    # list stays in view; a tab with its own list keeps that one instead.
+    me = ME["id"]
+    try:
+        ws = tab.split(":")[0]
+        panes = [p for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
+                 if text(p.get("tab_id")) == tab]
+        target = next((p for p in panes if p.get("agent")), panes[0] if panes else None)
+        if me and target and not any(text(p.get("label")) == LABEL for p in panes):
+            pid = text(target.get("pane_id"))
+            moved = herdr("pane", "move", me, "--tab", tab, "--split", "right", "--target-pane", pid,
+                          "--ratio", RATIO, "--no-focus")
+            me = ME["id"] = text(((moved.get("move_result") or {}).get("pane") or {}).get("pane_id")) or me
+            herdr("pane", "swap", "--source-pane", me, "--target-pane", pid)
+        herdr("tab", "focus", tab)
+    except HerdrError:
+        pass
+
+
 def panel(pid):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("herdr-spaces: panel needs a terminal", file=sys.stderr)
@@ -285,10 +310,7 @@ def panel(pid):
             if data in (b"q", b"\x03"):
                 return 0
             if go is not None and go < len(tabs):
-                try:
-                    herdr("tab", "focus", tabs[go][0])
-                except HerdrError:
-                    pass
+                follow(tabs[go][0])
     except KeyboardInterrupt:
         return 0
     finally:
