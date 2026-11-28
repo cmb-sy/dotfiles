@@ -142,15 +142,22 @@ BAR = 8
 PERCENT = re.compile(r"(\d{1,3})%")
 
 
+TITLE = "1;97"
+
+
 def state(pid):
-    # The agent's state from herdr as a "State" line, or None.
+    # (tab name, agent state) for the pane; either may be "".
     try:
-        got = text((herdr("pane", "get", pid).get("pane") or {}).get("agent_status"))
+        pane = herdr("pane", "get", pid).get("pane") or {}
+        got = text(pane.get("agent_status"))
+        tab = text(pane.get("tab_id"))
+        tabs = herdr("tab", "list").get("tabs") or [] if tab else []
     except HerdrError:
-        return None
-    if not got or got == "unknown":
-        return None
-    return "State\t%s %s" % (STATE_MARK.get(got, "·"), got)
+        return "", ""
+    name = next((text(t.get("label")) for t in tabs if text(t.get("tab_id")) == tab), "")
+    # The tab name as the issue board shows it: no leading marker emoji.
+    name = re.sub(r"^\W+", "", clean(name)).strip()
+    return name, "" if got == "unknown" else got
 
 
 # Each value in the colour the one-line statusline gave it.
@@ -185,13 +192,14 @@ def lines(pid, full=False):
             got = [l for l in f.read().splitlines() if l.strip()]
     except OSError:
         got = []
-    got = [l for l in got if not l.startswith("Time\t")]
-    now = state(pid)
+    got = [l for l in got if not l.startswith("Time\t") and not l.startswith("State\t")]
+    name, now = state(pid)
+    # The top: the tab's name, then its state, before the headed groups.
+    out, last = ["\x1b[%sm%s\x1b[0m" % (TITLE, name or "statusline")], None
     if now:
-        got.insert(0, now)
+        out.append("\x1b[%sm%s %s\x1b[0m" % (STATE_STYLE.get(now, "1"), STATE_MARK.get(now, "·"), now))
     if not got:
-        return ["\x1b[%smWaiting for Claude\x1b[0m" % DIM]
-    out, last = [], None
+        return out + ["", "\x1b[%smWaiting for Claude\x1b[0m" % DIM]
     for line in got:
         head, tab, value = line.partition("\t")
         if not tab:
@@ -227,10 +235,12 @@ def build(pid, room, height, hover):
     frame = [" " + row for l in lines(pid) for row in wrap(l, room)][:height]
     if 0 < hover <= len(frame) and re.search(r"\b(5h|7d) ", ESC.sub("", frame[hover - 1])):
         frame = [" " + row for l in lines(pid, full=True) for row in wrap(l, room)][:height]
-    # The clock sits at the right end of the top row.
+    # The clock sits at the right end of the top row; a long name gives way.
     clock = time.strftime("%H:%M")
-    if frame and width(ESC.sub("", frame[0])) + 1 + len(clock) <= room + 1:
-        frame[0] += " " * (room + 1 - width(ESC.sub("", frame[0])) - len(clock)) \
+    if frame and room > len(clock) + 2:
+        if width(ESC.sub("", frame[0])) + 1 + len(clock) > room + 1:
+            frame[0] = wrap(frame[0], room - len(clock))[0]
+        frame[0] += " " * max(room + 1 - width(ESC.sub("", frame[0])) - len(clock), 1) \
             + "\x1b[1;97m%s\x1b[0m" % clock
     return frame
 
@@ -242,18 +252,12 @@ SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 SPIN_SECONDS = 0.1
 
 
-def boxed(rows, cols, height):
-    # A rounded frame drawn by the pane itself, so only this pane has one
-    # (herdr's pane_borders is off for the conversation beside it).
-    inner = cols - 2
-    title = " statusline "
-    top = "╭─" + title + "─" * max(inner - 1 - len(title), 0) + "╮"
-    body = ["│" + "\x1b[0m" + r + " " * max(inner - width(ESC.sub("", r)), 0) +
-            "\x1b[%sm│\x1b[0m" % BORDER for r in rows]
-    body += ["│" + " " * inner + "\x1b[%sm│\x1b[0m" % BORDER] * max(height - 2 - len(rows), 0)
-    body = ["\x1b[%sm" % BORDER + r for r in body]
-    return ["\x1b[%sm%s\x1b[0m" % (BORDER, top)] + body[:max(height - 2, 0)] + \
-        ["\x1b[%sm╰%s╯\x1b[0m" % (BORDER, "─" * inner)]
+def edged(rows, cols, height):
+    # One line down the left edge: it parts the pane from the conversation,
+    # which has no border (herdr's pane_borders is off).
+    edge = "\x1b[%sm│\x1b[0m" % BORDER
+    rows = rows[:height] + [""] * max(height - len(rows), 0)
+    return [edge + r for r in rows]
 
 
 def panel(pid):
@@ -269,16 +273,16 @@ def panel(pid):
         last, hover, rows, due, key, tick = None, 0, [], 0.0, None, 0
         while True:
             size = os.get_terminal_size()
-            # Inside the frame: one column of border and one of space a side.
+            # The edge line and a space on the left, one spare column on the right.
             room = max(size.columns - 4, 4)
             # The data is read once a second (or when the pointer moves); only the
             # spinner is redrawn in between.
             if time.time() >= due or (size, hover) != key:
-                rows = build(pid, room, size.lines - 2, hover - 1)
+                rows = build(pid, room, size.lines, hover)
                 due, key = time.time() + REFRESH, (size, hover)
             tick += 1
             spun = [r.replace(WORKING, SPINNER[tick % len(SPINNER)] + " working", 1) for r in rows]
-            frame = boxed(spun, size.columns, size.lines)
+            frame = edged(spun, size.columns, size.lines)
             if (frame, size) != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
                 sys.stdout.flush()
