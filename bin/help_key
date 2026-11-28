@@ -39,6 +39,7 @@ show_ghostty() {
   kv "Cmd+Ctrl+C"         "Next dark background colour (ghostty-bg-cycle)"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories (J/K move, d drops, q saves)"
   kv "Cmd+Ctrl+Right"     "Claude statusline in a right pane (again closes)"
+  kv "Cmd+Ctrl+Down"      "Today's spaces in a left pane: Enter or click goes there"
   kv "Shift+Enter"        "Newline (Claude Code, etc.)"
 }
 
@@ -65,6 +66,7 @@ show_herdr() {
   kv "Cmd+Ctrl+C"         "Next dark background colour"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories"
   kv "Cmd+Ctrl+Right"     "Claude statusline pane"
+  kv "Cmd+Ctrl+Down"      "Today's spaces pane"
 }
 
 show_cmux() {

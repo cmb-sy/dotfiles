@@ -93,3 +93,9 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --order"'
 key = "alt+f8"                  # Cmd+Ctrl+Right
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-statusline toggle"'
+
+# Today's spaces in a pane on the left: Cmd+Ctrl+Down opens it, again closes it.
+[[keys.command]]
+key = "alt+shift+f8"            # Cmd+Ctrl+Down
+type = "pane"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces toggle"'

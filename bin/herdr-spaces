@@ -1,0 +1,285 @@
+#!/usr/bin/env -S python3 -I
+"""Today's herdr spaces in a pane on the left of the agent pane.
+
+  herdr-spaces toggle        open the pane left of this tab's agent pane, or
+                             close it when the tab has one (Cmd+Ctrl+Down)
+  herdr-spaces panel <pane>  list the spaces a Claude agent worked in today,
+                             newest first; up/down or j/k choose, Enter or a
+                             click goes there, q closes
+
+A space counts as worked in today when one of its agents' transcripts
+(<root>/projects/*/<session>.jsonl) changed since midnight. The pane carries
+the label "spaces", which is how toggle finds it.
+Overrides: HERDR_BIN, HERDR_PANE_ID (the pane toggle runs in),
+HERDR_SPACES_SELF (the command a new pane runs; default this file),
+HERDR_SPACES_ROOTS (colon-separated dirs holding projects/), HERDR_SPACES_NOW
+(epoch seconds).
+"""
+import calendar, glob, json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
+
+HERDR = os.environ.get("HERDR_BIN") or "herdr"
+HOME = os.path.expanduser("~")
+ROOTS = [r for r in (os.environ.get("HERDR_SPACES_ROOTS")
+                     or HOME + "/.claude-private:" + HOME + "/.claude-work").split(":") if r]
+LABEL = "spaces"
+# The new pane is split off to the right with this share of the width, then
+# swapped to the left of the agent pane.
+RATIO = "0.2"
+REFRESH = 2.0
+HEADING = "1;34"
+BORDER = "90"
+CURSOR = "1;7"
+STATE_STYLE = {"idle": "32", "working": "33", "blocked": "31"}
+STATE_MARK = {"working": "●", "blocked": "!", "idle": "○"}
+ESC = re.compile(r"\x1b\[[0-9;]*m")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MOUSE = re.compile(rb"\x1b\[<(\d+);\d+;(\d+)([Mm])")
+ARROW = re.compile(rb"\x1b(?:\[[0-9;]*|O)([AB])")
+
+
+class HerdrError(Exception):
+    pass
+
+
+def herdr(*args):
+    try:
+        p = subprocess.run([HERDR, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HerdrError(str(e))
+    if p.returncode != 0:
+        raise HerdrError((p.stderr or p.stdout).strip() or "herdr %s failed" % args[0])
+    if not p.stdout.strip():
+        return {}
+    try:
+        return json.loads(p.stdout).get("result") or {}
+    except ValueError:
+        raise HerdrError("herdr %s: not JSON" % " ".join(args[:2]))
+
+
+def text(v):
+    return v if isinstance(v, str) else ""
+
+
+def clean(s):
+    return CONTROL.sub("", ESC.sub("", s))
+
+
+def toggle():
+    me = os.environ.get("HERDR_PANE_ID") or ""
+    if not me:
+        print("herdr-spaces: run inside herdr", file=sys.stderr)
+        return 1
+    try:
+        here = herdr("pane", "get", me).get("pane") or {}
+        tab, ws = text(here.get("tab_id")), text(here.get("workspace_id"))
+        panes = [p for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
+                 if text(p.get("tab_id")) == tab and text(p.get("pane_id")) != me]
+        mine = [p for p in panes if text(p.get("label")) == LABEL]
+        if mine:
+            for p in mine:
+                herdr("pane", "close", text(p["pane_id"]))
+            return 0
+        target = next((p for p in panes if p.get("agent")), panes[0] if panes else None)
+        if target is None:
+            return 0
+        pid = text(target.get("pane_id"))
+        new = text((herdr("pane", "split", pid, "--direction", "right", "--ratio", RATIO,
+                          "--no-focus").get("pane") or {}).get("pane_id"))
+        if not new:
+            raise HerdrError("split gave no pane")
+        # herdr splits only right or down; a swap puts the new pane on the left.
+        herdr("pane", "swap", "--source-pane", new, "--target-pane", pid)
+        herdr("pane", "rename", new, LABEL)
+        self = (os.environ.get("HERDR_SPACES_SELF") or os.path.abspath(__file__)).replace("'", "")
+        herdr("pane", "run", new, "exec '%s' panel '%s'" % (self, pid.replace("'", "")))
+    except HerdrError as e:
+        print("herdr-spaces: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def now():
+    try:
+        return float(os.environ.get("HERDR_SPACES_NOW") or time.time())
+    except ValueError:
+        return time.time()
+
+
+STAMP = re.compile(rb'"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z"')
+# How far back from the end of a transcript to look for its last timestamp.
+TAIL = 256 << 10
+
+
+def stamp(path):
+    # The newest record time in a transcript (epoch), or None. The file's mtime
+    # is not used: it moves when nothing was said.
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(f.tell() - TAIL, 0))
+            found = STAMP.findall(f.read())
+    except OSError:
+        return None
+    if not found:
+        return None
+    try:
+        return max(calendar.timegm(time.strptime(x.decode(), "%Y-%m-%dT%H:%M:%S")) for x in found)
+    except ValueError:
+        return None
+
+
+def last_activity(sessions):
+    # {session id: newest record time} across every root.
+    found = {}
+    for root in ROOTS:
+        for sid in sessions:
+            for path in glob.glob(os.path.join(root, "projects", "*", glob.escape(sid) + ".jsonl")):
+                at = stamp(path)
+                if at is not None:
+                    found[sid] = max(found.get(sid, 0), at)
+    return found
+
+
+def spaces():
+    # [(workspace id, label, state, last activity)] worked in today, newest first.
+    t = now()
+    midnight = time.mktime(time.localtime(t)[:3] + (0, 0, 0, 0, 0, -1))
+    agents = herdr("agent", "list").get("agents") or []
+    sid = lambda a: text((a.get("agent_session") or {}).get("value"))
+    seen = last_activity({sid(a) for a in agents} - {""})
+    latest = {}
+    for a in agents:
+        at = seen.get(sid(a))
+        ws = text(a.get("workspace_id"))
+        if at is not None and at >= midnight:
+            latest[ws] = max(latest.get(ws, 0), at)
+    out = []
+    for w in herdr("workspace", "list").get("workspaces") or []:
+        wid = text(w.get("workspace_id"))
+        if wid in latest:
+            label = re.sub(r"^\W+", "", clean(text(w.get("label")))) or wid
+            out.append((wid, label, text(w.get("agent_status")), latest[wid]))
+    out.sort(key=lambda x: -x[3])
+    return out
+
+
+def ago(at, t):
+    d = max(int(t - at), 0)
+    if d < 60:
+        return "now"
+    if d < 3600:
+        return "%dm" % (d // 60)
+    return "%dh" % (d // 3600)
+
+
+def width(s):
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") or 0xFE00 <= ord(c) <= 0xFE0F
+               else 2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in s)
+
+
+def cut(s, n):
+    out = ""
+    for c in s:
+        if width(out + c) > n:
+            return out[:-1] + "…" if out else ""
+        out += c
+    return out
+
+
+def rows(found, chosen, room, t):
+    # The list rows: mark, label, age at the right; the cursor row reversed.
+    out = []
+    for i, (_, label, state, at) in enumerate(found):
+        when = ago(at, t)
+        name = cut(label, max(room - 3 - len(when), 1))
+        gap = " " * max(room - 2 - width(name) - len(when), 1)
+        if i == chosen:
+            out.append("\x1b[%sm%s %s%s%s\x1b[0m" % (CURSOR, STATE_MARK.get(state, "·"), name, gap, when))
+        else:
+            out.append("\x1b[%sm%s\x1b[0m %s%s\x1b[90m%s\x1b[0m" % (
+                STATE_STYLE.get(state, "90"), STATE_MARK.get(state, "·"), name, gap, when))
+    return out or ["\x1b[90mNothing ran today\x1b[0m"]
+
+
+def boxed(body, cols, height):
+    inner = cols - 2
+    title = " spaces "
+    top = "╭─" + title + "─" * max(inner - 1 - len(title), 0) + "╮"
+    lines = ["\x1b[%sm│\x1b[0m %s%s \x1b[%sm│\x1b[0m" % (
+        BORDER, r, " " * max(inner - 2 - width(ESC.sub("", r)), 0), BORDER) for r in body]
+    lines += ["\x1b[%sm│%s│\x1b[0m" % (BORDER, " " * inner)] * max(height - 2 - len(body), 0)
+    return ["\x1b[%sm%s\x1b[0m" % (BORDER, top)] + lines[:max(height - 2, 0)] + \
+        ["\x1b[%sm╰%s╯\x1b[0m" % (BORDER, "─" * inner)]
+
+
+def panel(pid):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("herdr-spaces: panel needs a terminal", file=sys.stderr)
+        return 2
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
+        found, chosen, due, last = [], 0, 0.0, None
+        while True:
+            if time.time() >= due:
+                try:
+                    found = spaces()
+                except HerdrError:
+                    found = []
+                due = time.time() + REFRESH
+            chosen = min(chosen, max(len(found) - 1, 0))
+            size = os.get_terminal_size()
+            frame = boxed(rows(found, chosen, size.columns - 4, now()), size.columns, size.lines)
+            if (frame, size) != last:
+                sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
+                sys.stdout.flush()
+                last = (frame, size)
+            if not select.select([fd], [], [], 0.5)[0]:
+                continue
+            data = os.read(fd, 256)
+            if not data:
+                return 0
+            go = None
+            for m in MOUSE.finditer(data):
+                # A left press on a list row (row 2 is the first under the frame).
+                if m.group(1) == b"0" and m.group(3) == b"M" and 0 <= int(m.group(2)) - 2 < len(found):
+                    chosen = go = int(m.group(2)) - 2
+            data = MOUSE.sub(b"", data)
+            for m in ARROW.finditer(data):
+                if found:
+                    chosen = (chosen + (-1 if m.group(1) == b"A" else 1)) % len(found)
+            data = ARROW.sub(b"", data)
+            for c in data:
+                if found and c in b"jk":
+                    chosen = (chosen + (1 if c == ord("j") else -1)) % len(found)
+                elif c in b"\r\n" and found:
+                    go = chosen
+            if data in (b"q", b"\x03"):
+                return 0
+            if go is not None and found:
+                try:
+                    herdr("workspace", "focus", found[go][0])
+                except HerdrError:
+                    pass
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, saved)
+        sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+
+
+def main(argv):
+    if argv == ["toggle"]:
+        return toggle()
+    if len(argv) == 2 and argv[0] == "panel" and argv[1]:
+        return panel(argv[1])
+    print("usage: herdr-spaces toggle | panel <pane_id>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

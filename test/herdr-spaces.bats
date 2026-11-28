@@ -1,0 +1,128 @@
+#!/usr/bin/env bats
+# bin/herdr-spaces: today's spaces in a pane on the left (Cmd+Ctrl+Down).
+
+load "helpers/common"
+
+setup() {
+  make_tmpdir
+  CMD="$REPO_DIR/bin/herdr-spaces"
+  export HERDR_BIN="$TEST_TMPDIR/herdr" HERDR_PANE_ID="w1:pk" HERDR_SPACES_SELF="/x/herdr-spaces"
+  export HERDR_SPACES_ROOTS="$TEST_TMPDIR/acct"
+  # 2026-01-15 12:00 local.
+  NOW=$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-01-15 12:00:00" +%s)
+  export HERDR_SPACES_NOW="$NOW"
+  cat > "$HERDR_BIN" <<EOF
+#!/bin/bash
+printf '%s\\n' "\$*" >> "$TEST_TMPDIR/calls"
+case "\$1 \$2" in
+  "pane get") printf '%s' '{"result":{"pane":{"pane_id":"w1:pk","tab_id":"w1:t1","workspace_id":"w1"}}}' ;;
+  "pane list") printf '%s' "\${FAKE_PANES:-}" ;;
+  "pane split") printf '%s' '{"result":{"pane":{"pane_id":"w1:p9"}}}'; exit "\${FAKE_SPLIT_EXIT:-0}" ;;
+  "agent list") printf '%s' "\${FAKE_AGENTS:-}" ;;
+  "workspace list") printf '%s' "\${FAKE_WS:-}" ;;
+  "pane run") ;;
+  *) printf '{"result":{"type":"ok"}}' ;;
+esac
+EOF
+  chmod +x "$HERDR_BIN"
+}
+
+teardown() { rm -rf "$TEST_TMPDIR"; }
+
+pane() { printf '{"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1","label":"%s","agent":"%s"}' "$1" "${2:-}" "${3:-}"; }
+panes() { local IFS=,; export FAKE_PANES="{\"result\":{\"panes\":[$*]}}"; }
+
+# said <session> <seconds before now>: a transcript whose last record is that old.
+said() {
+  mkdir -p "$TEST_TMPDIR/acct/projects/p"
+  printf '{"type":"assistant","timestamp":"%s"}\n' \
+    "$(date -u -r $((NOW - $2)) +%Y-%m-%dT%H:%M:%S.000Z)" >> "$TEST_TMPDIR/acct/projects/p/$1.jsonl"
+}
+
+ag() { printf '{"agent_session":{"value":"%s"},"workspace_id":"%s"}' "$1" "$2"; }
+
+@test "toggle: agent のペインの右に分けてから入れ替え、左に開いて名前を付ける" {
+  panes "$(pane w1:p1)" "$(pane w1:p2 '' claude)" "$(pane w1:pk)"
+  run "$CMD" toggle
+  [ "$status" -eq 0 ]
+  grep -qxF "pane split w1:p2 --direction right --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
+  grep -qxF "pane swap --source-pane w1:p9 --target-pane w1:p2" "$TEST_TMPDIR/calls"
+  grep -qxF "pane rename w1:p9 spaces" "$TEST_TMPDIR/calls"
+  grep -qxF "pane run w1:p9 exec '/x/herdr-spaces' panel 'w1:p2'" "$TEST_TMPDIR/calls"
+}
+
+@test "toggle: このタブにあれば閉じるだけ、分割に失敗すれば 1" {
+  panes "$(pane w1:p2 '' claude)" "$(pane w1:p9 spaces)" "$(pane w1:pk)"
+  run "$CMD" toggle
+  [ "$status" -eq 0 ]
+  grep -qxF "pane close w1:p9" "$TEST_TMPDIR/calls"
+  [ "$(grep -c '^pane split' "$TEST_TMPDIR/calls")" -eq 0 ]
+  rm "$TEST_TMPDIR/calls"
+  panes "$(pane w1:p2 '' claude)" "$(pane w1:pk)"
+  FAKE_SPLIT_EXIT=1 run "$CMD" toggle
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^pane swap' "$TEST_TMPDIR/calls")" -eq 0 ]
+}
+
+@test "toggle: herdr の外では 1、引数違いは 2" {
+  HERDR_PANE_ID= run "$CMD" toggle
+  [ "$status" -eq 1 ]
+  run "$CMD"
+  [ "$status" -eq 2 ]
+}
+
+# panel_run <keys after the list shows>: run the panel in a 20x30 pty.
+panel_run() {
+  run python3 -c '
+import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 30, 0, 0))
+    os.execv(sys.argv[1], [sys.argv[1], "panel", "w1:p2"])
+out = b""
+def pump(seconds, until=None):
+    global out
+    end = time.time() + seconds
+    while time.time() < end and not (until and until in out):
+        try:
+            if select.select([fd], [], [], 0.1)[0]:
+                out += os.read(fd, 65536)
+        except OSError:
+            return
+pump(5, "╰".encode())
+for k in sys.argv[2:]:
+    os.write(fd, k.encode().decode("unicode_escape").encode())
+    pump(0.5)
+os.write(fd, b"q")
+end = time.time() + 5
+while not os.waitpid(pid, os.WNOHANG)[0] and time.time() < end:
+    pump(0.1)
+sys.stdout.write(out.decode())' "$CMD" "$@"
+  plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r')"
+}
+
+@test "panel: 今日動いた space だけを新しい順に出し、昨日のものは出さない" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"🤖alpha","agent_status":"idle"},{"workspace_id":"w2","label":"beta","agent_status":"working"},{"workspace_id":"w3","label":"gamma","agent_status":"idle"}]}}'
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1),$(ag s2 w2),$(ag s3 w3)]}}"
+  said s1 3600
+  said s2 120
+  said s3 $((13 * 3600))
+  panel_run
+  [ "$(printf '%s\n' "$plain" | grep -oE '(alpha|beta|gamma) +[0-9a-z]+' | tr -s ' ' | tr '\n' '|')" = "beta 2m|alpha 1h|" ]
+  printf '%s' "$output" | grep -qF $'\e[32m○'
+}
+
+@test "panel: j と Enter で次の space へ移り、クリックした行へも移る" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","agent_status":"idle"},{"workspace_id":"w2","label":"beta","agent_status":"idle"}]}}'
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1),$(ag s2 w2)]}}"
+  said s1 60
+  said s2 120
+  panel_run 'j' '\r' '\x1b[<0;5;2M'
+  [ "$(grep '^workspace focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "workspace focus w2|workspace focus w1|" ]
+}
+
+@test "panel: 今日動いたものが無ければそう出す" {
+  export FAKE_WS='{"result":{"workspaces":[]}}' FAKE_AGENTS='{"result":{"agents":[]}}'
+  panel_run
+  printf '%s' "$plain" | grep -qF "Nothing ran today"
+}
