@@ -16,7 +16,6 @@ case "\$1 \$2" in
   "pane list") printf '%s' "\${FAKE_PANES:-}" ;;
   "pane split") printf '%s' '{"result":{"pane":{"pane_id":"w1:p9"}}}'; exit "\${FAKE_SPLIT_EXIT:-0}" ;;
   "pane run") ;;
-  "tab list") printf '%s' '{"result":{"tabs":[{"tab_id":"w1:t1","label":"🔥作業A"},{"tab_id":"w1:t2","label":"other"}]}}' ;;
   *) printf '{"result":{"type":"ok"}}' ;;
 esac
 EOF
@@ -137,9 +136,7 @@ sys.stdout.write(out.decode())' "$CMD" "$1" "$2"
   # The mark spins: braille frames in place of the dot, more than one of them.
   [ "$(printf '%s' "$output" | grep -oE $'\e\\[33m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] working' | sort -u | wc -l)" -ge 2 ]
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | unframe | grep -v '^ *$')"
-  # The tab's name (marker dropped) with the clock, then the state under it.
-  printf '%s\n' "$plain" | sed -n 2p | grep -qE '^ 作業A +[0-9]{2}:[0-9]{2}$'
-  printf '%s\n' "$plain" | sed -n 3p | grep -qE '^ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] working$'
+  printf '%s\n' "$plain" | sed -n 3p | grep -qE '^ State +[0-9]{2}:[0-9]{2}$'
 }
 
 @test "panel: ファイルに入った制御文字は端末へ渡さない" {
@@ -168,7 +165,7 @@ def pump(until):
         if select.select([fd], [], [], 0.1)[0]:
             out += os.read(fd, 65536)
 pump(b"(12/05)")
-os.write(fd, b"\x1b[<35;5;4M")
+os.write(fd, b"\x1b[<35;5;3M")
 pump(b"02:00")
 os.write(fd, b"q")
 end = time.time() + 5
@@ -214,22 +211,22 @@ print("closed")' "$CMD"
   printf '%s\n' "$output" | grep -qxF "closed"
 }
 
-@test "panel: タブ名と時刻を一番上に出し、Time の行は出さない" {
+@test "panel: 時刻は一番上の行の右端に出し、Time の行は出さない" {
   mkdir -p "$HERDR_STATUSLINE_DIR"
   printf 'Model\tOpus\nTime\t01:23\n' > "$HERDR_STATUSLINE_DIR/w1:p2"
   panel_run w1:p2 "Opus"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | unframe)"
   [ "$(printf '%s\n' "$plain" | grep -c -e Time -e 01:23)" -eq 0 ]
-  printf '%s\n' "$plain" | sed -n 2p | grep -qE '^ 作業A +[0-9]{2}:[0-9]{2}$'
+  printf '%s\n' "$plain" | grep -qE '^ Model +[0-9]{2}:[0-9]{2}$'
+  [ "$(printf '%s\n' "$plain" | grep -E '^ Model ' | head -1 | awk '{print length($0)}')" -eq 17 ]
 }
 
-@test "panel: 左端にだけ線を引き、上下と右には引かない" {
+@test "panel: ペイン自身が角の丸い枠を描く" {
   mkdir -p "$HERDR_STATUSLINE_DIR"
   printf 'Model\tOpus\n' > "$HERDR_STATUSLINE_DIR/w1:p2"
-  panel_run w1:p2 "Opus"
-  raw="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | grep -v '^status=')"
-  [ "$(printf '%s\n' "$raw" | grep -c '^│')" -eq "$(printf '%s\n' "$raw" | wc -l | tr -d ' ')" ]
-  [ "$(printf '%s' "$output" | grep -c -e '╭' -e '╰' -e '│ *$')" -eq 0 ]
+  panel_run w1:p2 "╰"
+  printf '%s' "$output" | grep -qF "╭─ statusline "
+  printf '%s' "$output" | grep -qF "╰──"
 }
 
 @test "panel: ファイルがまだ無ければ待っていると出す" {
