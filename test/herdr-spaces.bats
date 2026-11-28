@@ -20,6 +20,7 @@ case "\$1 \$2" in
   "pane split") printf '%s' '{"result":{"pane":{"pane_id":"w1:p9"}}}'; exit "\${FAKE_SPLIT_EXIT:-0}" ;;
   "agent list") printf '%s' "\${FAKE_AGENTS:-}" ;;
   "workspace list") printf '%s' "\${FAKE_WS:-}" ;;
+  "tab list") printf '%s' "\${FAKE_TABS:-}" ;;
   "pane run") ;;
   *) printf '{"result":{"type":"ok"}}' ;;
 esac
@@ -39,7 +40,9 @@ said() {
     "$(date -u -r $((NOW - $2)) +%Y-%m-%dT%H:%M:%S.000Z)" >> "$TEST_TMPDIR/acct/projects/p/$1.jsonl"
 }
 
-ag() { printf '{"agent_session":{"value":"%s"},"workspace_id":"%s"}' "$1" "$2"; }
+# ag <session> <tab id>, tab <tab id> <label> <state>
+ag() { printf '{"agent_session":{"value":"%s"},"tab_id":"%s","workspace_id":"%s"}' "$1" "$2" "${2%%:*}"; }
+tab() { printf '{"tab_id":"%s","workspace_id":"%s","label":"%s","agent_status":"%s"}' "$1" "${1%%:*}" "$2" "$3"; }
 
 @test "toggle: agent のペインの右に分けてから入れ替え、左に開いて名前を付ける" {
   panes "$(pane w1:p1)" "$(pane w1:p2 '' claude)" "$(pane w1:pk)"
@@ -89,7 +92,7 @@ def pump(seconds, until=None):
                 out += os.read(fd, 65536)
         except OSError:
             return
-pump(5, "╰".encode())
+pump(5, "│".encode())
 for k in sys.argv[2:]:
     os.write(fd, k.encode().decode("unicode_escape").encode())
     pump(0.5)
@@ -101,28 +104,34 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r')"
 }
 
-@test "panel: 今日動いた space だけを新しい順に出し、昨日のものは出さない" {
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"🤖alpha","agent_status":"idle"},{"workspace_id":"w2","label":"beta","agent_status":"working"},{"workspace_id":"w3","label":"gamma","agent_status":"idle"}]}}'
-  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1),$(ag s2 w2),$(ag s3 w3)]}}"
+@test "panel: 今日動いた space を新しい順に見出しにし、その下に今日のタブを状態つきで並べる" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"🤖alpha"},{"workspace_id":"w2","label":"beta"}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 '🔥修正 A' idle),$(tab w1:t2 old idle),$(tab w2:t1 '作業 B' working)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w2:t1)]}}"
   said s1 3600
-  said s2 120
-  said s3 $((13 * 3600))
+  said s2 $((13 * 3600))
+  said s3 120
   panel_run
-  [ "$(printf '%s\n' "$plain" | grep -oE '(alpha|beta|gamma) +[0-9a-z]+' | tr -s ' ' | tr '\n' '|')" = "beta 2m|alpha 1h|" ]
-  printf '%s' "$output" | grep -qF $'\e[32m○'
+  rows="$(printf '%s\n' "$plain" | grep -v '^ *│ *$' | grep -E 'alpha|beta|修正|作業|old' | sed -E 's/ +│$//; s/ +/ /g; s/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/*/' | tr '\n' '|')"
+  [ "$rows" = " beta| * 作業 B 2m| alpha| ○ 修正 A 1h|" ]
+  # A line down the right edge only.
+  [ "$(printf '%s\n' "$plain" | grep -c '│$')" -ge 5 ]
+  [ "$(printf '%s' "$output" | grep -c -e '╭' -e '╰')" -eq 0 ]
 }
 
-@test "panel: j と Enter で次の space へ移り、クリックした行へも移る" {
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","agent_status":"idle"},{"workspace_id":"w2","label":"beta","agent_status":"idle"}]}}'
-  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1),$(ag s2 w2)]}}"
+@test "panel: j と Enter で次のタブへ移り、クリックしたタブへも移る" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha"}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle),$(tab w1:t2 two idle)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
   said s1 60
   said s2 120
+  # Rows: 1 heading, 2 one, 3 two.
   panel_run 'j' '\r' '\x1b[<0;5;2M'
-  [ "$(grep '^workspace focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "workspace focus w2|workspace focus w1|" ]
+  [ "$(grep '^tab focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "tab focus w1:t2|tab focus w1:t1|" ]
 }
 
 @test "panel: 今日動いたものが無ければそう出す" {
-  export FAKE_WS='{"result":{"workspaces":[]}}' FAKE_AGENTS='{"result":{"agents":[]}}'
+  export FAKE_WS='{"result":{"workspaces":[]}}' FAKE_AGENTS='{"result":{"agents":[]}}' FAKE_TABS='{"result":{"tabs":[]}}'
   panel_run
   printf '%s' "$plain" | grep -qF "Nothing ran today"
 }
