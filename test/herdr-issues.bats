@@ -948,20 +948,20 @@ two_repos() {
   printf '%s\n' "$output" | awk '/^ (app|lib) +$/ { n++; if (prev != "") bad = 1 } { prev = $0 } END { exit !(n == 2 && !bad) }'
 }
 
-@test "画面に収まらない行は…ほか N 件にまとめ、その行や見出しはクリックしても移らない" {
+@test "画面に収まらない行も全部出し、カーソルとホイールに合わせて下へスクロールする" {
   state "$(ws w1 🤖dots)" \
     "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma),$(tab w1:t4 delta),$(tab w1:t5 epsilon),$(tab w1:t6 zeta)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5),$(ag w1:t6 idle s6)"
   for i in 1 2 3 4 5 6; do log_at "s$i" $((i * 60)); done
   # 8 rows: the title and a gap leave 6 for the heading and the rows.
-  run board 8 100 "wait:…ほか 2 件" "click:…ほか" "click:dots" key:q
+  run board 8 100 wait:epsilon gone:zeta key:j key:j key:j key:j cursor:epsilon \
+    'key:\e[<65;5;5M' cursor:zeta wait:zeta gone:dots click:zeta 'key:\e[<64;5;5M' cursor:epsilon key:q
   [ "${lines[0]}" = "status=0" ]
   [ "${lines[1]}" = "restored=1" ]
   [ "${lines[2]}" = "frame_rows=8" ]
   no_missed
-  printf '%s\n' "$output" | grep -qF "delta"
-  [ "$(printf '%s\n' "$output" | grep -cF epsilon)" -eq 0 ]
-  [ ! -e "$TEST_TMPDIR/calls" ]
+  [ "$(printf '%s\n' "$output" | grep -cF 'ほか')" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "tab focus w1:t6" ]
 }
 
 @test "まとめた件のクリックは、印の付いたタブか最も新しいタブへ移る" {

@@ -695,6 +695,10 @@ def fetch_board(me):
     return t, rows, stale, None
 
 
+# The first list line on screen, kept between frames.
+VIEW = {"top": 0}
+
+
 def draw(data, size, chosen, armed=False):
     # Paint one frame from the top left. `chosen` is the cursor's (tab id, index):
     # it stays on its tab, or on its index when that tab is gone. Returns
@@ -710,20 +714,29 @@ def draw(data, size, chosen, armed=False):
     else:
         # One column spare, as for every line below.
         lines = table(rows, t, size.columns - 1) or [([("Claude のタブがありません", "90")], None)]
-        room = size.lines - len(screen) - (1 if stale else 0)
-        if len(lines) > room:
-            # What does not fit folds into one line, so no row moves under the pointer.
-            keep = lines[:max(room - 1, 0)]
-            hidden = sum(1 for _, tab in lines[len(keep):] if tab)
-            lines = keep + [([("…ほか %d 件" % hidden, "90")], None)]
-        screen += lines
+        room = max(size.lines - len(screen) - (1 if stale else 0), 1)
+        every = [tab for _, tab in lines if tab]
+        tab, index = chosen
+        if every:
+            index = every.index(tab) if tab in every else min(index, len(every) - 1)
+            chosen = (every[index], index)
+        # Everything is listed; the view scrolls so the cursor row stays on screen.
+        at = next((i for i, (_, row_tab) in enumerate(lines) if row_tab == chosen[0]), 0)
+        top = VIEW["top"]
+        if at < top:
+            # Keep the repository heading in view when the first row comes up.
+            top = at - 1 if at > 0 and lines[at - 1][1] is None and lines[at - 1][0] else at
+        elif at >= top + room:
+            top = at - room + 1
+        top = VIEW["top"] = max(0, min(top, len(lines) - room))
+        screen += lines[top:top + room]
     if stale:
         # The count sits on the bottom row.
         screen = screen[:size.lines - 1]
         screen += [([], None)] * (size.lines - 1 - len(screen))
         screen.append(([("放置 %d 件" % stale, "90")], None))
     screen = screen[:size.lines]
-    order = [tab for _, tab in screen if tab]
+    order = [tab for _, tab in table(rows, t, size.columns - 1) if tab] if error is None else []
     tab, index = chosen
     if order:
         index = order.index(tab) if tab in order else min(index, len(order) - 1)
@@ -751,6 +764,9 @@ def read_input(buf):
         if m.group(1) is not None:
             if m.group(1) == b"0" and m.group(4) == b"M":
                 events.append(("click", int(m.group(3))))
+            elif m.group(1) in (b"64", b"65"):
+                # The wheel moves the cursor, and the view follows it.
+                events.append(("move", -1 if m.group(1) == b"64" else 1))
         elif m.group(5) is not None or key in (b"j", b"k"):
             events.append(("move", -1 if m.group(5) == b"A" or key == b"k" else 1))
         elif key == b"d":
