@@ -1,0 +1,9 @@
+/* Cmd+Ctrl+arrows are Ghostty/herdr shortcuts (sidebar, statusline pane,
+   issue board, spaces pane). AppKit has no binding for them in text input
+   and beeps; an empty binding keeps it quiet without taking the keys away. */
+{
+    "^@\UF700" = ();  /* Cmd+Ctrl+Up */
+    "^@\UF701" = ();  /* Cmd+Ctrl+Down */
+    "^@\UF702" = ();  /* Cmd+Ctrl+Left */
+    "^@\UF703" = ();  /* Cmd+Ctrl+Right */
+}

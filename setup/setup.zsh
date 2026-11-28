@@ -46,6 +46,8 @@ LINKS=(
   ".vscode/keybindings.json|${HOME}/Library/Application Support/Cursor/User/keybindings.json|file"
   # Cursor reads the same skills as Claude
   "claude/skills|${HOME}/.cursor/skills|dir"
+  # silences the AppKit beep on the Cmd+Ctrl+arrow shortcuts
+  "macos/DefaultKeyBinding.dict|${HOME}/Library/KeyBindings/DefaultKeyBinding.dict|file"
 )
 
 # Apps create a real config dir on first launch (Karabiner does). Retire it, or
