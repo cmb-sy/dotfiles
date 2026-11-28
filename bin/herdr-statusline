@@ -153,9 +153,27 @@ def state(pid):
     return "State\t%s %s" % (STATE_MARK.get(got, "·"), got)
 
 
+# Each value in the colour the one-line statusline gave it.
+VALUE_STYLE = {
+    "Model": "1;38;5;183",        # lavender
+    "Account": "38;5;209",        # coral
+    "Context left": "38;5;114",   # mint
+    "Usage left": "38;5;216",     # peach
+    "Voice": "38;5;177",          # magenta
+    "Directory": "38;5;117",      # sky blue
+    "Branch": "38;5;147",         # violet
+    "Changes": "1;38;5;215",      # amber
+}
+
+
+def level(percent):
+    # What is left: green with room, yellow getting low, red nearly gone.
+    return "38;5;114" if percent > 50 else "38;5;221" if percent > 20 else "38;5;203"
+
+
 def bar(percent):
     filled = round(max(0, min(percent, 100)) * BAR / 100)
-    return "▰" * filled + "\x1b[%sm%s\x1b[0m" % (DIM, "▱" * (BAR - filled))
+    return "\x1b[%sm%s\x1b[%sm%s\x1b[0m" % (level(percent), "▰" * filled, DIM, "▱" * (BAR - filled))
 
 
 def lines(pid, full=False):
@@ -193,6 +211,10 @@ def lines(pid, full=False):
         if head == "State":
             word = value.split()[-1] if value.split() else ""
             value = "\x1b[%sm%s\x1b[0m" % (STATE_STYLE.get(word, "1"), value)
+        elif head == "Changes" and value == "none":
+            value = "\x1b[%sm%s\x1b[0m" % (DIM, value)
+        elif head in VALUE_STYLE:
+            value = "\x1b[%sm%s\x1b[0m" % (VALUE_STYLE[head], value)
         out.append(" " + (bar(int(m.group(1))) + " " if m else "") + value)
     return out
 

@@ -118,6 +118,10 @@ sys.stdout.write(out.decode())' "$CMD" "$1" "$2"
   [ "$(printf '%s\n' "$plain" | grep -c -E -e '^ *Model( +[0-9:]+)?$' -e '^ *Usage left$')" -eq 2 ]
   printf '%s\n' "$plain" | grep -qxF "  Opus"
   printf '%s\n' "$plain" | grep -qxF "  ▰▰▱▱▱▱▱▱ 5h 25%"
+  # 25% left is getting low: a yellow bar, and the value in the usage colour.
+  printf '%s' "$output" | grep -qF $'\e[38;5;221m▰▰\e[90m▱'
+  printf '%s' "$output" | grep -qF $'\e[38;5;216m5h 25%'
+  printf '%s' "$output" | grep -qF $'\e[1;38;5;183mOpus'
   # The 7d reset keeps its date only.
   printf '%s\n' "$plain" | grep -qxF "  7d --% (12/05)"
   # One blank row between the groups.
