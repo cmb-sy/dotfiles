@@ -214,6 +214,10 @@ def build(pid, room, height, hover):
 
 
 BORDER = "90"
+# While the agent works its mark spins, as Claude Code's own does.
+WORKING = "● working"
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPIN_SECONDS = 0.1
 
 
 def boxed(rows, cols, height):
@@ -240,18 +244,24 @@ def panel(pid):
         tty.setraw(fd)
         # Any-motion mouse reports (SGR), so the pointer row is known.
         sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h")
-        last, hover = None, 0
+        last, hover, rows, due, key, tick = None, 0, [], 0.0, None, 0
         while True:
             size = os.get_terminal_size()
-            # One spare column on each side.
             # Inside the frame: one column of border and one of space a side.
             room = max(size.columns - 4, 4)
-            frame = boxed(build(pid, room, size.lines - 2, hover - 1), size.columns, size.lines)
+            # The data is read once a second (or when the pointer moves); only the
+            # spinner is redrawn in between.
+            if time.time() >= due or (size, hover) != key:
+                rows = build(pid, room, size.lines - 2, hover - 1)
+                due, key = time.time() + REFRESH, (size, hover)
+            tick += 1
+            spun = [r.replace(WORKING, SPINNER[tick % len(SPINNER)] + " working", 1) for r in rows]
+            frame = boxed(spun, size.columns, size.lines)
             if (frame, size) != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
                 sys.stdout.flush()
                 last = (frame, size)
-            if select.select([fd], [], [], REFRESH)[0]:
+            if select.select([fd], [], [], SPIN_SECONDS)[0]:
                 data = os.read(fd, 256)
                 if not data:
                     return 0

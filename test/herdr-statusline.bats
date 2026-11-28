@@ -124,12 +124,13 @@ sys.stdout.write(out.decode())' "$CMD" "$1" "$2"
   printf '%s\n' "$plain" | grep -A1 -xF "  Opus" | tail -1 | grep -qx " *"
 }
 
-@test "panel: agent の状態を一番上に herdr と同じ色で出す" {
+@test "panel: agent の状態を一番上に herdr と同じ色で出し、working は回る印にする" {
   mkdir -p "$HERDR_STATUSLINE_DIR"
   printf 'Model\tOpus\n' > "$HERDR_STATUSLINE_DIR/w1:p2"
-  FAKE_STATE=working panel_run w1:p2 "Opus"
+  FAKE_STATE=working panel_run w1:p2 "⠹ working"
   printf '%s\n' "$output" | grep -qxF "status=0"
-  printf '%s' "$output" | grep -qF $'\e[33m● working\e[0m'
+  # The mark spins: braille frames in place of the dot, more than one of them.
+  [ "$(printf '%s' "$output" | grep -oE $'\e\\[33m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] working' | sort -u | wc -l)" -ge 2 ]
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | unframe | grep -v '^ *$')"
   printf '%s\n' "$plain" | sed -n 3p | grep -qE '^ State +[0-9]{2}:[0-9]{2}$'
 }
