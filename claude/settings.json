@@ -4,6 +4,7 @@
     "CLAUDE_CODE_MAX_RETRIES": "3",
     "DIRENV_LOG_FORMAT": "",
     "ENABLE_TOOL_SEARCH": "true",
+    "CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION": "1000",
     "MISE_YES": "1"
   },
   "attribution": {
@@ -376,14 +377,17 @@
   },
   "modelSettings": {
     "claude-opus-5-5": {
-      "effortLevel": "low"
+      "effortLevel": "medium"
     },
     "claude-fable-5-1": {
       "effortLevel": "medium"
     },
     "claude-fable-5-2": {
-      "effortLevel": "low"
+      "effortLevel": "medium"
     }
+  },
+  "remote": {
+    "defaultEnvironmentId": "env_01BBm7ggSPhG1q7GupcKmnYM"
   },
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
