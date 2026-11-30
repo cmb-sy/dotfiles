@@ -587,7 +587,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|#2215|【優先待ち】|2分前|#2214 が先|Resily/dxp の題 2215"
   states | grep -qxF "|#2216|【未着手】|3分前|Resily/dxp の題 2216"
   states | grep -qxF "|#2217|【済み】|4分前|Resily/dxp の題 2217"
-  states | grep -qxF "|#2218|【作業中】|5分前|画面の文言を直す|Resily/dxp の題 2218"
+  # 作業中 for the sync with its Claude idle is the user's move.
+  states | grep -qxF "|#2218|【あなた待ち】|5分前|画面の文言を直す|Resily/dxp の題 2218"
   run tty_once
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】'
@@ -596,8 +597,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '%s' "$output" | grep -qF $'\e[36m#2214 が先\e[0m'
   printf '%s' "$output" | grep -qF $'\e[90m【未着手】'
   printf '%s' "$output" | grep -qF $'\e[90m【済み】'
-  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】'
-  printf '%s' "$output" | grep -qF $'\e[1;32m画面の文言を直す\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[1;31m【あなた待ち】'
+  printf '%s' "$output" | grep -qF $'\e[1;31m画面の文言を直す\e[0m'
 }
 
 @test "状態ファイルは Resily/dxp の行だけに使い、【作業中】と【あなた待ち】のほうを先にする" {
@@ -617,6 +618,22 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|#2215|【あなた待ち】|2分前|「続きをお願い」|Resily/dxp の題 2215"
   # Another repository's #12 is not dxp's issue 12.
   states | grep -qxF "|#12|【指示待ち】|3分前|ログイン修正 — o/a の題 12"
+}
+
+@test "同期が作業中とした課題でも、タブの Claude が誰も working でなければ【あなた待ち】と同期のやることを出す" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "作業中", "detail": "stg の確認結果を issue にコメントする"},
+    "2215": {"label": "作業中", "detail": "API を直す"}, "2216": {"label": "作業中", "detail": "画面を直す"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2215),$(tab w1:t3 2216)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 working s2),$(ag w1:t3 done s3)"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|【あなた待ち】|1分前|stg の確認結果を issue にコメントする|Resily/dxp の題 2214"
+  states | grep -qxF "|#2215|【作業中】|2分前|Resily/dxp の題 2215"
+  states | grep -qxF "|#2216|【あなた待ち】|3分前|画面を直す|Resily/dxp の題 2216"
 }
 
 @test "状態ファイルが 1 時間より古ければ、札の中身に（同期 n 時間前）を添える" {

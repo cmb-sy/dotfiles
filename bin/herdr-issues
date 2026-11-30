@@ -32,7 +32,8 @@
 # while an idle pane's Claude input box holds text not yet sent (not the faint
 # suggestion Claude Code puts in an empty box), else for an issue of Resily/dxp
 # the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
-# hour old, else 【指示待ち】.
+# hour old (its 作業中 is 【あなた待ち】 when no Claude on the issue works),
+# else 【指示待ち】.
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
@@ -689,6 +690,9 @@ def build(t, me):
                 "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
         elif r["repo"] == DXP_REPO and r["number"] in sync:
             r["tag"], r["detail"] = sync[r["number"]]
+            # In progress for the sync, yet no Claude on it works: the user's move.
+            if r["tag"] == "作業中" and r["agents"]:
+                r["tag"] = "あなた待ち"
         else:
             r["tag"], r["detail"] = "指示待ち", ""
     return fresh, len(rows) - len(fresh)
