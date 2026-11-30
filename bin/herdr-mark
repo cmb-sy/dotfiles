@@ -107,6 +107,23 @@ for t in tabs:
 ' 2>/dev/null)" || die "cannot read the tab list for $ws_id"
 [ -n "$tab_line" ] || die "no focused tab in $ws_id"
 
+# HERDR_MARK_TAB names the tab to mark instead of the focused one (herdr-issues
+# marks the row under its cursor this way).
+if [ -n "${HERDR_MARK_TAB:-}" ]; then
+  tab_line="$(herdr tab list 2>/dev/null | HERDR_MARK_TAB="$HERDR_MARK_TAB" python3 -c '
+import json, os, sys
+try:
+    tabs = json.load(sys.stdin)["result"]["tabs"]
+except Exception:
+    sys.exit(1)
+for t in tabs:
+    if t.get("tab_id") == os.environ["HERDR_MARK_TAB"]:
+        print("%s\t%s" % (t["tab_id"], t.get("label", "")))
+        break
+' 2>/dev/null)" || die "cannot read the tab list"
+  [ -n "$tab_line" ] || die "no tab $HERDR_MARK_TAB"
+fi
+
 tab_id="$(printf '%s' "$tab_line" | cut -f1)"
 tab_label="$(printf '%s' "$tab_line" | cut -f2-)"
 [ -n "$tab_id" ] || die "tab list returned no id"

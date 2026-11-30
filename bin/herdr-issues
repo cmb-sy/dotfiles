@@ -5,6 +5,7 @@
 # cursor row, or a click on any row, focuses that tab.
 #
 #   herdr-issues          redraw every 5 s; up/down or j/k move the cursor;
+#                         g puts 🟢 on the cursor row's tab or takes it off;
 #                         q or Ctrl-C quits
 #   herdr-issues --once   print the board once, lines cut at $COLUMNS
 #                         (160 when unset; the terminal width on a tty)
@@ -771,6 +772,8 @@ def read_input(buf):
             events.append(("move", -1 if m.group(5) == b"A" or key == b"k" else 1))
         elif key == b"d":
             events.append(("delete",))
+        elif key == b"g":
+            events.append(("green",))
         elif key in (b"\r", b"\n"):
             events.append(("enter",))
         elif key in (b"q", b"\x03"):
@@ -837,6 +840,22 @@ def jump(script):
     move_first(wid)
     herdr_call("workspace", "focus", wid)
     return 0
+
+
+GREEN = "🟢"
+
+
+def toggle_green(tab, board):
+    # g puts 🟢 on the cursor row's tab, or takes it off if it is there.
+    rows = board[1] if board else []
+    marker = next((r.get("marker", "") for r in rows if r.get("tab") == tab), "")
+    args = ["off"] if marker.startswith(GREEN) else ["set", GREEN]
+    try:
+        subprocess.run([os.path.join(os.path.dirname(sys.argv[-1]), "herdr-mark"), *args],
+                       env={**os.environ, "HERDR_MARK_TAB": tab}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def herdr_call(*args):
@@ -907,6 +926,9 @@ def live():
                 if event[0] == "move" and order:
                     index = (chosen[1] + event[1]) % len(order)  # past either end wraps round
                     chosen = (order[index], index)
+                elif event[0] == "green" and chosen[0]:
+                    toggle_green(chosen[0], board)
+                    wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     focus(chosen[0])
                 elif event[0] == "click" and event[1] in hits:
