@@ -174,3 +174,18 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   run "$CMD" narrower
   [ "$(grep '^pane resize' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "pane resize --direction right --amount 0.02 --pane w1:pl|pane resize --direction left --amount 0.02 --pane w1:pl|" ]
 }
+
+@test "next: 移る先のタブに一覧があれば動かさず、その一覧の右へ入力を移す（元のタブへ戻らない）" {
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"},{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pm2","tab_id":"w1:t2","workspace_id":"w1","label":"spaces"}]}}'
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
+  said s1 60
+  said s2 120
+  run "$CMD" next
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^pane move' "$TEST_TMPDIR/calls")" -eq 0 ]
+  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
+  grep -qxF "pane focus --direction right --pane w1:pm2" "$TEST_TMPDIR/calls"
+  [ "$(grep -c 'pane focus --direction right --pane w1:pl' "$TEST_TMPDIR/calls")" -eq 0 ]
+}

@@ -284,7 +284,12 @@ def follow(tab, me=None):
         panes = [p for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
                  if text(p.get("tab_id")) == tab]
         target = next((p for p in panes if p.get("agent")), panes[0] if panes else None)
-        if me and target and not any(text(p.get("label")) == LABEL for p in panes):
+        own = next((text(p.get("pane_id")) for p in panes if text(p.get("label")) == LABEL), "")
+        if own:
+            # The tab has its own list: focus goes beside that one, not back to
+            # the pane left behind in the tab before.
+            me = own
+        elif me and target:
             pid = text(target.get("pane_id"))
             # The list keeps the width it has, whatever the new tab's size.
             moved = herdr("pane", "move", me, "--tab", tab, "--split", "right", "--target-pane", pid,
