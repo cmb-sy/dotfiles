@@ -9,6 +9,8 @@ setup() {
   CMD="$REPO_DIR/bin/herdr-progress"
   export HERDR_BIN="$TEST_TMPDIR/herdr" HERDR_PROGRESS_SELF="/x/herdr-progress"
   export HERDR_PROGRESS_ROOTS="$TEST_TMPDIR/acct"
+  # Never the real claude or the real cache: a test sets its own when it needs one.
+  export HERDR_PROGRESS_CLAUDE=/usr/bin/false HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow"
   unset HERDR_PANE_ID HERDR_ACTIVE_PANE_ID
   cat > "$HERDR_BIN" <<EOF
 #!/bin/bash
@@ -90,7 +92,7 @@ sys.stdout.write(out.decode())' "$CMD"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | sed 's/^│ //')"
 }
 
-@test "panel: 上に今の依頼とチェック、下にこのセッションの依頼を新しい順で、結論と commit を添える" {
+@test "panel: 上に今の依頼とチェック、流れのまとめがまだなら下に直近の依頼を結論と commit つきで出す" {
   user "最初の依頼" "2026-01-15T01:00:00Z"
   assistant $'## 【完了】\n一つ目を終えた\n\ncommit して push 済み（abc1234）\n```\nexample deadbee push\n```'
   user "<command-name>/x</command-name>" "2026-01-15T01:30:00Z"
@@ -120,4 +122,54 @@ sys.stdout.write(out.decode())' "$CMD"
   panel_run
   printf '%s\n' "$plain" | grep -qxF "本当の依頼"
   [ "$(printf '%s\n' "$plain" | grep -c -e interrupted -e tool_result)" -eq 0 ]
+}
+
+@test "panel: 作業中に送った依頼（queued_command）も依頼として数える" {
+  user "最初" "2026-01-15T01:00:00Z"
+  python3 -c 'import json;print(json.dumps({"type":"attachment","timestamp":"2026-01-15T01:05:00Z","attachment":{"type":"queued_command","prompt":"途中で追加","origin":{"kind":"human"}}},ensure_ascii=False))' >> "$LOG"
+  python3 -c 'import json;print(json.dumps({"type":"attachment","timestamp":"2026-01-15T01:06:00Z","attachment":{"type":"queued_command","prompt":"機械から","origin":{"kind":"task"}}},ensure_ascii=False))' >> "$LOG"
+  panel_run
+  printf '%s\n' "$plain" | grep -qxF "途中で追加"
+  [ "$(printf '%s\n' "$plain" | grep -c '機械から')" -eq 0 ]
+}
+
+@test "panel: 依頼が 2 件になると裏で claude に流れをまとめさせ、まとまりと状態の印を出す" {
+  export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow"
+  export HERDR_PROGRESS_CLAUDE="$TEST_TMPDIR/claude"
+  cat > "$HERDR_PROGRESS_CLAUDE" <<'SH'
+#!/bin/bash
+cat > "$(dirname "$0")/prompt.txt"
+printf '%s\n' "$*" > "$(dirname "$0")/args.txt"
+echo 'まとめました: [{"title":"一覧を直す","detail":"回り込みを入れた","state":"done"},{"title":"左の一覧","detail":"廃止した","state":"dropped"},{"title":"右の流れ","detail":"作業中","state":"now"}]'
+SH
+  chmod +x "$HERDR_PROGRESS_CLAUDE"
+  user "一覧を直して" "2026-01-15T01:00:00Z"
+  assistant $'## 【完了】\n回り込みを入れた'
+  user "左の一覧は廃止" "2026-01-15T02:00:00Z"
+  run python3 -c '
+import fcntl, os, pty, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 36, 0, 0))
+    os.execv(sys.argv[1], [sys.argv[1], "panel", "w1:p2"])
+out, end = b"", time.time() + 10
+while time.time() < end and "左の一覧".encode() not in out.split("流れ".encode())[-1]:
+    if select.select([fd], [], [], 0.1)[0]:
+        out += os.read(fd, 65536)
+os.write(fd, b"q")
+end = time.time() + 5
+while not os.waitpid(pid, os.WNOHANG)[0] and time.time() < end:
+    try:
+        select.select([fd], [], [], 0.1)[0] and os.read(fd, 65536)
+    except OSError:
+        pass
+sys.stdout.write(out.decode())' "$CMD"
+  plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | sed 's/^│ //')"
+  printf '%s\n' "$plain" | grep -qE '^1 一覧を直す +✓$'
+  printf '%s\n' "$plain" | grep -qE '^2 左の一覧 +✗$'
+  printf '%s\n' "$plain" | grep -qxF '  廃止した'
+  grep -qxF -- "-p --model haiku" "$TEST_TMPDIR/args.txt"
+  grep -qF "依頼: 左の一覧は廃止" "$TEST_TMPDIR/prompt.txt"
+  grep -qF "結果: 回り込みを入れた" "$TEST_TMPDIR/prompt.txt"
+  [ -s "$HERDR_PROGRESS_FLOW"/s1.json ]
 }

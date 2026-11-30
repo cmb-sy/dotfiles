@@ -9,16 +9,20 @@ the right of the Claude pane.
                                q closes it
 
 Top: the user's latest request and the "- [ ]" / "- [x]" lines of the last
-reply to it. Below: every request of the session, newest first, with the
-conclusion of the reply (the line after its "## 【…】" heading) and the last
-commit id it mentions. Everything comes from the session transcript
+reply to it. Below: the flow of the session -- its requests grouped into a
+few pieces of work, each marked done, dropped, reverted or now. The grouping
+is done by Claude (claude -p) in the background when the session has moved
+on (every 5 requests, or 10 minutes after a new one) and kept per session.
+Everything comes from the session transcript
 (<root>/projects/*/<session>.jsonl), read as it grows.
 
 The pane carries the label "progress", which is how toggle finds it.
 Overrides: HERDR_BIN, HERDR_ACTIVE_PANE_ID / HERDR_PANE_ID (the pane the key
 or command came from), HERDR_PROGRESS_SELF (the command a new pane runs;
 default this file), HERDR_PROGRESS_ROOTS (colon-separated dirs holding
-projects/).
+projects/), HERDR_PROGRESS_FLOW (where summaries are kept; default
+~/.cache/herdr-progress), HERDR_PROGRESS_CLAUDE / HERDR_PROGRESS_MODEL (the
+CLI and model that group the requests; default claude, haiku).
 """
 import calendar, glob, json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
 
@@ -144,10 +148,17 @@ def epoch(stamp):
 
 def said(record):
     # The user's own words in a user record, or "" (tool results, commands,
-    # reminders and interruptions are not requests).
-    if record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain"):
+    # reminders and interruptions are not requests). A message typed while
+    # Claude was working is kept as a queued_command attachment instead.
+    att = record.get("attachment") if record.get("type") == "attachment" else None
+    if isinstance(att, dict):
+        if att.get("type") != "queued_command" or (att.get("origin") or {}).get("kind") != "human":
+            return ""
+        content = att.get("prompt")
+    elif record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain"):
         return ""
-    content = (record.get("message") or {}).get("content")
+    else:
+        content = (record.get("message") or {}).get("content")
     if isinstance(content, list):
         if any(isinstance(p, dict) and p.get("type") == "tool_result" for p in content):
             return ""
@@ -217,7 +228,7 @@ class Session:
         lines = (self.rest + chunk).split(b"\n")
         self.rest = lines.pop()
         for line in lines:
-            if b'"user"' not in line and b'"assistant"' not in line:
+            if b'"user"' not in line and b'"assistant"' not in line and b'queued_command' not in line:
                 continue
             try:
                 record = json.loads(line)
@@ -244,6 +255,132 @@ class Session:
                           for m in map(CHECK.match, prose(reply)) if m]
                 if checks:
                     last["checks"] = checks
+
+
+# --- the flow: the session's requests grouped by Claude -----------------------
+
+FLOW_DIR = os.environ.get("HERDR_PROGRESS_FLOW") or os.path.join(HOME, ".cache", "herdr-progress")
+CLAUDE = os.environ.get("HERDR_PROGRESS_CLAUDE") or "claude"
+FLOW_MODEL = os.environ.get("HERDR_PROGRESS_MODEL") or "haiku"
+# Summarise again after this many new requests, or this long after a new one.
+FLOW_EVERY = 5
+FLOW_AFTER = 600
+FLOW_TIMEOUT = 180
+STATES = ("done", "dropped", "reverted", "now")
+
+PROMPT = """以下は、ある Claude Code の作業セッションで、利用者が出した依頼と、
+その結果（Claude の返答の結論）を時刻順に並べたものです。
+
+これを「何に取り組み、どうなったか」の流れとして、3〜10 個のまとまりに分けてください。
+続けて出た細かい依頼（見た目の手直し、言い直し、continue など）は、同じまとまりにまとめます。
+
+出力は JSON の配列だけにしてください。前置きや説明は書かないでください。
+各要素は次の形です:
+{"title": "取り組んだこと（日本語 14 文字以内）",
+ "detail": "どうなったか（日本語 20 文字以内）",
+ "state": "done | dropped | reverted | now のどれか"}
+
+state の意味: done=やり終えた、dropped=途中でやめた・廃止した、
+reverted=作ったが元に戻した、now=いま取り組んでいる（最後のまとまりだけ）。
+後の依頼で廃止・取り消し・元に戻すことになったものは、最終的な結果で
+dropped や reverted にし、detail にもそう書いてください。
+セッションの最初から最後までを漏らさず覆い、古い順に並べてください。
+
+依頼と結果:
+"""
+
+
+def flow_path(session):
+    return os.path.join(FLOW_DIR, re.sub(r"[^A-Za-z0-9_-]", "_",
+                                         os.path.splitext(os.path.basename(session.path))[0]) + ".json")
+
+
+def load_flow(session):
+    try:
+        with open(flow_path(session), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) and isinstance(got.get("phases"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def flow_input(session):
+    lines = []
+    # The whole session, each line cut short so a long one still fits.
+    for r in session.requests[-300:]:
+        lines.append("%s 依頼: %s" % (clock(r["at"]), r["said"][:60]))
+        if r["done"]:
+            lines.append("      結果: %s" % r["done"][:60])
+    return PROMPT + "\n".join(lines)
+
+
+def parse_flow(out):
+    # The phases in Claude's answer, or None when it is not the asked shape.
+    start, end = out.find("["), out.rfind("]")
+    try:
+        got = json.loads(out[start:end + 1]) if start >= 0 < end else None
+    except ValueError:
+        return None
+    if not isinstance(got, list):
+        return None
+    phases = [{"title": clean(text(p.get("title")))[:30], "detail": clean(text(p.get("detail")))[:40],
+               "state": text(p.get("state")) if text(p.get("state")) in STATES else "done"}
+              for p in got if isinstance(p, dict) and text(p.get("title"))]
+    return phases or None
+
+
+class Flow:
+    # Runs the summary in the background and keeps its result per session.
+
+    def __init__(self):
+        self.proc, self.started, self.session, self.count = None, 0.0, None, 0
+
+    def due(self, session, cached):
+        n = len(session.requests)
+        if n < 2:
+            return False
+        if cached is None:
+            return True
+        grown = n - cached.get("count", 0)
+        return grown >= FLOW_EVERY or (grown > 0 and time.time() - cached.get("at", 0) > FLOW_AFTER)
+
+    def tick(self, session):
+        # Collect a finished run; start one when the session has moved on.
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                if time.time() - self.started > FLOW_TIMEOUT:
+                    self.proc.kill()
+                    self.proc = None
+                return
+            out = self.proc.stdout.read().decode("utf-8", "replace") if self.proc.stdout else ""
+            phases = parse_flow(out)
+            if phases and self.session is not None:
+                try:
+                    os.makedirs(FLOW_DIR, exist_ok=True)
+                    tmp = flow_path(self.session) + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump({"count": self.count, "at": time.time(), "phases": phases},
+                                  f, ensure_ascii=False)
+                    os.replace(tmp, flow_path(self.session))
+                except OSError:
+                    pass
+            self.proc = None
+            return
+        if session is None or not self.due(session, load_flow(session)):
+            return
+        try:
+            # Its own session and a scratch directory: herdr does not take this
+            # pane for a Claude pane, and no project gets its transcript.
+            self.proc = subprocess.Popen([CLAUDE, "-p", "--model", FLOW_MODEL],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, start_new_session=True,
+                                         cwd=os.environ.get("TMPDIR") or "/tmp")
+            self.proc.stdin.write(flow_input(session).encode("utf-8"))
+            self.proc.stdin.close()
+        except OSError:
+            self.proc = None
+            return
+        self.started, self.session, self.count = time.time(), session, len(session.requests)
 
 
 # --- drawing --------------------------------------------------------------------
@@ -282,7 +419,10 @@ def clock(at):
     return time.strftime("%H:%M", time.localtime(at)) if at else "--:--"
 
 
-def body(session, room, working, tick):
+FLOW_MARK = {"done": ("✓", "32"), "dropped": ("✗", "31"), "reverted": ("↩", "33")}
+
+
+def body(session, room, working, tick, flow=None, busy=False):
     rows = []
     if not session or not session.requests:
         return ["\x1b[%smNo request yet\x1b[0m" % DIM]
@@ -301,8 +441,24 @@ def body(session, room, working, tick):
             first_open = False
     if not now["checks"] and working:
         rows.append(" \x1b[%sm%s 作業中\x1b[0m" % (TODO, SPINNER[tick % len(SPINNER)]))
-    rows += ["", "\x1b[%sm── このセッション %s\x1b[0m" % (DIM, "─" * max(room - 18, 0))]
-    for r in reversed(session.requests[:-1]):
+    rows += ["", "\x1b[%sm── このセッションの流れ %s\x1b[0m" % (DIM, "─" * max(room - 24, 0))]
+    if flow:
+        for i, ph in enumerate(flow["phases"], 1):
+            if ph["state"] == "now":
+                mark, style = SPINNER[tick % len(SPINNER)] if working else "●", TODO
+            else:
+                mark, style = FLOW_MARK.get(ph["state"], ("·", DIM))
+            title = cut(ph["title"], room - 5)
+            rows.append("\x1b[%sm%d\x1b[0m %s%s\x1b[%sm%s\x1b[0m" % (
+                DIM, i % 10, title, " " * max(room - 4 - width(title), 1), style, mark))
+            if ph["detail"]:
+                rows.append("  \x1b[%sm%s\x1b[0m" % (DIM, cut(ph["detail"], room - 2)))
+        if busy:
+            rows.append("\x1b[%sm  （流れを更新中…）\x1b[0m" % DIM)
+        return rows
+    rows.append("\x1b[%sm  流れを要約中…\x1b[0m" % DIM if busy else
+                "\x1b[%sm  （依頼が 2 件になると要約する）\x1b[0m" % DIM)
+    for r in list(reversed(session.requests[:-1]))[:5]:
         rows.append("\x1b[%sm%s\x1b[0m %s" % (DIM, clock(r["at"]), cut(r["said"], room - 6)))
         if r["done"] or r["commit"]:
             tail = (" " + r["commit"]) if r["commit"] else ""
@@ -327,7 +483,7 @@ def panel(pid):
     try:
         tty.setraw(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l")
-        session, due, last, working = None, 0.0, None, False
+        session, due, last, working, flow = None, 0.0, None, False, Flow()
         while True:
             if time.time() >= due:
                 try:
@@ -339,9 +495,11 @@ def panel(pid):
                     session = Session(path)
                 if session:
                     session.read()
+                flow.tick(session)
                 due = time.time() + REFRESH
             size = os.get_terminal_size()
-            frame = edged(body(session, max(size.columns - 3, 8), working, int(time.time() * 10)),
+            frame = edged(body(session, max(size.columns - 3, 8), working, int(time.time() * 10),
+                               load_flow(session) if session else None, flow.proc is not None),
                           size.columns, size.lines)
             if frame != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
