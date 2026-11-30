@@ -108,7 +108,7 @@ CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "he
 # The user's markers, "<marker><TAB><meaning>" per line (bin/lib/herdr-marks.sh).
 MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "marks.tsv")
-# What the dxp sync (the github-sync skill) last saw of each Resily/dxp issue:
+# What the dxp sync (the dxp-sync skill) last saw of each Resily/dxp issue:
 # {"written_at": epoch, "issues": {"<number>": {"label": tag, "detail": text}}}.
 STATUS_FILE = os.environ.get("HERDR_ISSUES_STATUS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "dxp-status.json")

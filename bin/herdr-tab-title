@@ -20,7 +20,7 @@ herdr="${HERDR_BIN:-herdr}"
 [ -n "${HERDR_TAB_ID:-}" ] || exit 0
 command -v "$herdr" >/dev/null 2>&1 || exit 0
 
-# The current label's trailing state mark (📤 🪵 🔥 ✅, set by github-sync / next-task)
+# The current label's trailing state mark (📤 🪵 🔥 ✅; next-task sets 🔥, dxp-sync strips them)
 # survives the rename, so the tab keeps showing the issue's state. So does a
 # leading marker from the user's set, which herdr-issues shows as the state.
 current="$("$herdr" tab list 2>/dev/null || true)"

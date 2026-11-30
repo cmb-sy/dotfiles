@@ -9,7 +9,7 @@ argument-hint: "[--catch-up [YYYY-MM-DD]] [--exclude <キーワード>...]"
 user-invocable: true
 ---
 
-その日の作業を1コマンドで締める。**並列収集（Slack+GitHub+distill-gain-latest-info watch）→ github-issues（open issue 確認）→ daily-log → 今日の未完了行の整理 → 翌日デイリー作成 → 翌日タスク整理（返事待ちと手書きの未達の引き継ぎ＋GitHub issue 紐付け）→ github-sync（翌日デイリーへの反映）→ Obsidian vault commit/push** を順次実行する。
+その日の作業を1コマンドで締める。**並列収集（Slack+GitHub+distill-gain-latest-info watch）→ github-issues（open issue 確認）→ daily-log → 今日の未完了行の整理 → 翌日デイリー作成 → 翌日タスク整理（返事待ちと手書きの未達の引き継ぎ＋GitHub issue 紐付け）→ dxp-sync（翌日デイリーへの反映）→ Obsidian vault commit/push** を順次実行する。
 
 ## Options
 
@@ -67,7 +67,7 @@ Step 7 で `add -A` を使わないのは、別のセッションや当日のデ
 
 ### Step 0: 情報収集を走らせるかを決める（質問しない）
 
-**実施するステップを尋ねない。** github-sync と情報収集は毎回実施する。
+**実施するステップを尋ねない。** dxp-sync と情報収集は毎回実施する。
 
 最初に、今日のダイジェスト `$HOME/develop/distill-vault/情報収集/YYYY-MM-DD.md` が作成済みかを確かめる。作成済みとみなすのは、そのファイルの front matter に `type: gain-digest` の行があるときだけ（`## Research:` だけのファイルや front matter の無いファイルは作成済みではない。research モードが同じファイルに書くことがある）。
 
@@ -159,7 +159,7 @@ distill の正本（`$HOME/develop/distill-vault`）から、14 日より前の
 - 出力の「削除 n 件 / 保護 n 件」を完了報告にそのまま載せる。**承認を求めない代わりに、
   何が消えたかは必ず見えるようにする**
 
-TaskNotes の削除（github-sync が行う）とは対象も置き場所も別。あちらは Obsidian の
+TaskNotes の削除（dxp-sync が行う）とは対象も置き場所も別。あちらは Obsidian の
 かんばん、こちらは distill の正本。
 
 ### Step 3: daily-log（セッション）
@@ -256,7 +256,7 @@ daily-score が行うこと:
 4. `cp` でテンプレートを複製する。テンプレート内容は一切編集しない
 5. 完了報告に作成したファイルのフルパスを記録する
 
-以降のステップの「翌日」「明日」は、ここで決めた次の平日を指す。github-sync（Step 6.5）も同じ `workday.py` で次の平日を決めるので、ここで作ったデイリーに同期が届く。
+以降のステップの「翌日」「明日」は、ここで決めた次の平日を指す。dxp-sync（Step 6.5）も同じ `workday.py` で次の平日を決めるので、ここで作ったデイリーに同期が届く。
 
 **注意**:
 - 本日の日報内「終わりのジョブ → 明日のデイリーの作成」のチェックボックスは自動で `[x]` にしないこと。手動運用の余地を残す
@@ -319,7 +319,7 @@ Step 5 の翌日デイリー（既に存在していた場合も対象）の `##
 - 翌日デイリーにタスク行が既に書かれている場合は、文言を保持したまま重複追加を避ける
 - `## 今日やること` 以外のセクションは変更しない
 
-### Step 6.5: github-sync（翌日デイリーへの反映）
+### Step 6.5: dxp-sync（翌日デイリーへの反映）
 
 **毎回実施する。** 失敗しても止めずに Step 7 へ進み、完了報告に失敗の内容を書く。
 
@@ -329,15 +329,15 @@ Step 5 の翌日デイリー（既に存在していた場合も対象）の `##
 **承認を求めず、そのまま適用する。**
 
 ```bash
-python3 $HOME/develop/obsidian/03_system/skills/github-sync/sync.py --apply --eod
+python3 $HOME/develop/obsidian/03_system/skills/dxp-sync/sync.py --apply --eod
 ```
 
 - `--eod` は今日のデイリーにタスクを足さず、状態アイコンも付け外ししない（チェックの読み取りと完了チェック・番号の保守だけ）。
   夜に In Progress になったタスクを今日のフルに足すと、予定していなかった未達の行になるため。アイコンを固定するのは、
   Step 4.4 で締めた時点の状態がその日の記録だから。明日のデイリーには in-progress をフルへ、Todo の in-progress をネクストサクセスへ、review をウェイティングへ足す
 - Issue のタイトルは会話に出さない
-- 出力に「done だが GitHub で open」が出たら、github-sync スキルの手順に従って 1 件ずつ尋ね、`--keep-done` / `--reopen` で答えを書く
-- 「補足が未記入で本文が薄いノート」が出たら、github-sync スキルの手順に従って補足を書く
+- 出力に「done だが GitHub で open」が出たら、dxp-sync スキルの手順に従って 1 件ずつ尋ね、`--keep-done` / `--reopen` で答えを書く
+- 「補足が未記入で本文が薄いノート」が出たら、dxp-sync スキルの手順に従って補足を書く
 - commit / push は Step 7 が一括で行う
 
 ### Step 6.6: 翌日の会議から「議事録からのissue化」を足す
@@ -401,10 +401,10 @@ git でコミットし、リモートへ push する。**最後に実行する**
 - 更新したプロジェクト概要（ファイル・節・根拠。無ければ「変更なし」）
 - github-issues: open issue 件数（assignee または author が cmb-sy）
 - distill-gain-latest-info watch: 観測したスコープとダイジェストの保存先（朝に作成済みのときは「情報収集: 朝に作成済み」とその保存先、失敗したときは「取得失敗」と理由）
-- github-sync: 新規作成 / 更新 / done へ変更 の件数（失敗したときは理由）
+- dxp-sync: 新規作成 / 更新 / done へ変更 の件数（失敗したときは理由）
 - PJ 状況（金曜だけ）: 更新した PJ の数とページの URL（失敗したときは理由）
-- github-sync の担当外で役目が終わり done: n 件
-- github-sync の削除: Status 対象外 n 件 / PR 重複 n 件 / 完了から 14 日 n 件（※手書きあり n 件）
+- dxp-sync の担当外で役目が終わり done: n 件
+- dxp-sync の削除: Status 対象外 n 件 / PR 重複 n 件 / 完了から 14 日 n 件（※手書きあり n 件）
 - distill purge: 削除 n 件（記録 n / 情報収集 n）、参照ありで保護 n 件
 - 音声解説の材料: 作成したときは出力先、作らなかったときは「作らず」
 - 今日の未完了行の整理: 未達にした n 件 / 持ち越しにした n 件 / 返事待ちのまま n 件（失敗時は理由）
