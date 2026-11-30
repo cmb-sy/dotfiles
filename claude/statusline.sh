@@ -307,7 +307,7 @@ fi
 # ==============================================================================
 
 out=""
-for s in "$sec_ctx" "$sec_limits" "$sec_model" "$sec_account" "$sec_voice"; do
+for s in "$sec_model" "$sec_account" "$sec_ctx" "$sec_limits" "$sec_voice"; do
   [ -n "$s" ] && out="${out:+${out}${SEP}}${s}"
 done
 if [ -n "$sec_dir" ]; then

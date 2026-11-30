@@ -17,11 +17,11 @@ run_statusline() {  # $1 = COLUMNS
     "$HOME/a-rather-long-repository-name" | COLUMNS="$1" "$SCRIPT" | sed 's/\x1b\[[0-9;]*m//g'
 }
 
-@test "幅に収まれば 1 行で、項目の間は · にして時計を出さない" {
+@test "幅に収まれば 1 行で、モデル・アカウントから始め、項目の間は · にして時計を出さない" {
   run run_statusline 200
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 1 ]
-  printf '%s' "$output" | grep -qF 'Ctx 70% (140k) · Opus'
+  printf '%s' "$output" | grep -qF 'Opus · Ctx 70% (140k)'
   printf '%s' "$output" | grep -qF '· '
   [ "$(printf '%s' "$output" | grep -c -e '│' -e '🕐')" -eq 0 ]
 }
@@ -30,7 +30,7 @@ run_statusline() {  # $1 = COLUMNS
   run run_statusline 40
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 2 ]
-  printf '%s\n' "${lines[0]}" | grep -qF 'Ctx 70%'
+  printf '%s\n' "${lines[0]}" | grep -qF 'Opus · Ctx 70% (140k)'
   [ "$(printf '%s' "${lines[0]}" | grep -c 'a-rather-long')" -eq 0 ]
   printf '%s\n' "${lines[1]}" | grep -qF '~/a-rather-long-repository-name'
 }
