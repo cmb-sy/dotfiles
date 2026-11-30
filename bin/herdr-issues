@@ -33,12 +33,18 @@
 # suggestion Claude Code puts in an empty box), 【あなた待ち】許可待ち while one
 # is blocked, 【あなた待ち】判断の依頼 while an idle one's last reply heading asks
 # for a decision ("## 【要判断】" or "## ⚠️"), else for an issue of Resily/dxp
-# the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
-# hour old (its 作業中 is 【あなた待ち】 when no Claude on the issue works),
-# else 【指示待ち】.
-# Rows and repositories go newest first, except that a repository holding
-# Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
-# 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
+# the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when the issue's tab
+# has Claude but none works), else 【指示待ち】.
+# With the dxp sync's state file, the rows of Resily/dxp make one section
+# drawn as the sync's priority tree: a heading per priority (【優先n】#parent
+# name ─ suffix), its issues by tag then number (the tag in a fixed column, the
+# number, title and PR, and under a row of the user's move what to do), the
+# issues outside the priorities, then the sync's next steps. Every issue in the
+# file is a row, a tab on it or not, and the heading says "（同期 n 時間前）"
+# once the file is over an hour old. Without the file the rows stay flat.
+# Rows and repositories go newest first, except that flat rows of Resily/dxp
+# go by tag (あなた待ち, 作業中, 相手待ち, 優先待ち, 未着手, 指示待ち, 済み),
+# newest first within a tag;
 # rows the user marked 🟢 and the rows of Resily/dxp always show, and the
 # rest show only if they moved today; the others collapse into one count.
 # Tabs without a Claude agent and the board's own tab are left out.
@@ -117,6 +123,10 @@ SYNC_TAGS = ("作業中", "相手待ち", "優先待ち", "未着手", "済み")
 URGENCY = ["あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "指示待ち", "済み"]
 # A state file older than this says how many hours old it is.
 STALE_AFTER = 3600
+# The dxp tree cuts an issue's title at this many columns.
+TREE_TITLE_WIDTH = 40
+# The tags of the user's move, whose detail the dxp tree shows under the row.
+OWN_TAGS = ("あなた待ち", "作業中")
 DAY = 86400
 CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
@@ -581,28 +591,55 @@ def typed(pane):
     return clean(box[1:] if box.startswith("❯") else box)
 
 
+def field(d, key):
+    # A text field of the state file, cleaned; "" when it is absent or not text.
+    v = d.get(key)
+    return clean(v) if isinstance(v, str) else ""
+
+
+def parent_ref(v):
+    # A parent issue as its number in text ("1820"), from "1820" or 1820; None otherwise.
+    if isinstance(v, int) and not isinstance(v, bool):
+        return str(v) if v > 0 else None
+    return v if isinstance(v, str) and re.fullmatch(r"[1-9][0-9]*", v) else None
+
+
 def dxp_status(t):
-    # {issue number: (tag, detail)} from the dxp sync's state file; once the
-    # file is older than STALE_AFTER, each detail says by how many hours.
-    # A missing or malformed file gives {}, a malformed entry is skipped.
+    # The dxp sync's state file, or None when it is missing or malformed:
+    # {"issues": {number: {"tag", "detail", "title", "parent", "pr"}},
+    #  "groups": [{"priority", "parent", "name", "suffix"}], "next": [line],
+    #  "note": "（同期 n 時間前）" once the file is older than STALE_AFTER}.
+    # A malformed issue or group is skipped, a field of the wrong shape is empty.
     try:
         with open(STATUS_FILE, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
-        return {}
+        return None
     written = data.get("written_at") if isinstance(data, dict) else None
     issues = data.get("issues") if isinstance(data, dict) else None
     if isinstance(written, bool) or not isinstance(written, (int, float)) \
             or not math.isfinite(written) or not isinstance(issues, dict):
-        return {}
+        return None
     age = t - written
-    note = "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""
-    out = {}
+    out = {"issues": {}, "groups": [], "next": [],
+           "note": "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""}
     for key, entry in issues.items():
         if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
                 or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
             continue
-        out[int(key)] = (entry["label"], clean(entry.get("detail", "")) + note)
+        out["issues"][int(key)] = {"tag": entry["label"], "detail": clean(entry.get("detail", "")),
+                                   "title": field(entry, "title"), "pr": field(entry, "pr"),
+                                   "parent": parent_ref(entry.get("parent"))}
+    groups = data.get("groups")
+    for g in groups if isinstance(groups, list) else ():
+        if isinstance(g, dict) and isinstance(g.get("priority"), int) \
+                and not isinstance(g.get("priority"), bool) and parent_ref(g.get("parent")):
+            out["groups"].append({"priority": g["priority"], "parent": parent_ref(g["parent"]),
+                                  "name": field(g, "parent_name"), "suffix": field(g, "suffix")})
+    steps = data.get("next")
+    for step in steps if isinstance(steps, list) else ():
+        if isinstance(step, str) and clean(step):
+            out["next"].append(clean(step))
     return out
 
 
@@ -681,12 +718,22 @@ def build(t, me):
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
                          status=busiest(e["status"] for e in group),
                          agents=[a for e in group for a in e["agents"]]))
+    sync = dxp_status(t)
+    if sync is not None:
+        # Every issue the sync wrote is a row, whether a tab is on it or not.
+        have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
+        rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
+                  "ws": "", "status": "", "number": n, "repo": DXP_REPO, "dxp": True, "agents": [],
+                  "count": 0} for n in sorted(sync["issues"]) if n not in have]
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
     fresh = [r for r in rows if SHOW["all"] or r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
-    lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
+    # An issue the sync gave a title needs no gh lookup.
+    titled = {n for n, e in sync["issues"].items() if e["title"]} if sync is not None else set()
+    lookups = sorted({(r["repo"], r["number"]) for r in fresh
+                      if r["repo"] and not (r["repo"] == DXP_REPO and r["number"] in titled)})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.
     reads = sorted({a["pane"] for r in fresh if r["status"] != "working"
                     for a in r["agents"] if a["status"] == "idle" and a["pane"]})
@@ -694,11 +741,15 @@ def build(t, me):
         titles, screens = pool.map(issue, lookups), pool.map(typed, reads)
         infos, inputs = dict(zip(lookups, titles)), dict(zip(reads, screens))
     modes = summary_modes()
-    sync = dxp_status(t)
+    # With the sync's file, the dxp rows make one section, named after the
+    # workspace mapped to Resily/dxp, drawn as its priority tree.
+    home = next((w for w, repo in mapped.items() if repo == DXP_REPO), DXP_REPO.split("/")[1])
     for r in fresh:
+        r["key"] = r["tab"] or "#%d" % r["number"]
         info = infos.get((r["repo"], r["number"]))
         mode = modes.get(r["ws"], "last")
         conclusion = last_reply(r["path"]) if mode == "last" and r["path"] else None
+        rest = ""
         if r["number"]:
             r["ident"] = "#%d" % r["number"] + (" (%dタブ)" % r["count"] if r["count"] > 1 else "")
             # The label stays beside the title so a title from the wrong repository shows.
@@ -714,6 +765,10 @@ def build(t, me):
         else:
             r["summary"] = fallback
         r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync)
+        if sync is not None and r["dxp"]:
+            entry = sync["issues"].get(r["number"], {})
+            r.update(ws=home, tree=sync, parent=entry.get("parent"), pr=entry.get("pr", ""),
+                     title=entry.get("title") or (clean(info["title"]) if info else "") or rest)
     return fresh, len(rows) - len(fresh)
 
 
@@ -734,12 +789,12 @@ def decide(r, inputs, sync):
     asking = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) in ASK_TAGS]
     if asking:
         return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
-    if r["repo"] == DXP_REPO and r["number"] in sync:
-        tag, detail = sync[r["number"]]
+    entry = sync["issues"].get(r["number"]) if sync is not None and r["repo"] == DXP_REPO else None
+    if entry and entry["tag"] == "作業中" and agents:
         # In progress for the sync, yet no Claude on it works: the user's move.
-        if tag == "作業中" and agents:
-            tag = "あなた待ち"
-        return tag, detail, r["pane"]
+        return "あなた待ち", entry["detail"], r["pane"]
+    if entry:
+        return entry["tag"], entry["detail"], r["pane"]
     return "指示待ち", "", r["pane"]
 
 
@@ -867,13 +922,20 @@ def styles(r, t):
 def table(rows, t, band=None):
     # Each repository's name, then its rows, with a gap between repositories.
     # Given a width, the name is a coloured band that wide; without one it is plain text.
-    # Each line is (pieces, tab id or None); columns line up across repositories.
-    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(4)]
+    # Each line is (pieces, row key or None); columns line up across repositories.
+    widths = [max((width(cells(r, t)[i]) for r in rows if not r.get("tree")), default=0)
+              for i in range(4)]
     lines = []
     for name, group in sections(rows):
         if lines:
             lines.append(([], None))
+        tree = next((r["tree"] for r in group if r.get("tree")), None)
+        # The tree's heading says how old the sync's file is, past an hour.
+        name += "  " + tree["note"] if tree and tree["note"] else ""
         lines.append(([(pad(" %s " % name, band), HEADING_STYLE)] if band else [(name, "1")], None))
+        if tree:
+            lines += tree_lines(group, tree)
+            continue
         for r in group:
             # Rows sit indented under their heading.
             pieces = [("  ", None)]
@@ -886,7 +948,60 @@ def table(rows, t, band=None):
                 pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
             if r["summary"]:
                 pieces.append((r["summary"], "1"))
-            lines.append((pieces, r["tab"]))
+            lines.append((pieces, r["key"]))
+    return lines
+
+
+def tree_ident(r):
+    return "#%d" % r["number"] if r["number"] else shorten(r["label"] or "−", ISSUE_WIDTH)
+
+
+def tree_lines(rows, tree):
+    # The dxp section as the sync's priority tree: a heading per priority with
+    # its issues, then the issues outside the priorities, then the next steps.
+    # An issue is its tag in a fixed column, the number, the title and the PR,
+    # by URGENCY then number; under a row of the user's move goes its detail.
+    tagw = max(width("【%s】" % k) for k in TAG_STYLE)
+    numw = max(width(tree_ident(r)) for r in rows)
+    titlew = min(TREE_TITLE_WIDTH, max(width(r.get("title", "")) for r in rows))
+
+    def issue_lines(members):
+        out = []
+        for r in sorted(members, key=lambda r: (URGENCY.index(r["tag"]), r["number"] is None,
+                                                r["number"] or 0)):
+            tag, style = "【%s】" % r["tag"], TAG_STYLE[r["tag"]]
+            title, pr = shorten(r.get("title", ""), titlew), r.get("pr", "")
+            pieces = [("   ", None), (tag, style), (" " * (tagw - width(tag)), None),
+                      (pad(tree_ident(r), numw), "1")]
+            if title or pr:
+                pieces += [("  ", None), (pad(title, titlew) if pr else title, None)]
+            if pr:
+                pieces += [("   ", None), (pr, None)]
+            out.append((pieces, r["key"]))
+            if r["detail"] and r["tag"] in OWN_TAGS:
+                out.append(([(" " * (3 + tagw), None), (r["detail"], style)], None))
+        return out
+
+    by = {g["parent"]: [] for g in tree["groups"]}
+    rest = []
+    for r in rows:
+        by.get(r.get("parent"), rest).append(r)
+    lines, seen = [], set()
+    for g in tree["groups"]:
+        if g["parent"] in seen or not by[g["parent"]]:
+            continue
+        seen.add(g["parent"])
+        head = "【優先%d】#%s" % (g["priority"], g["parent"]) + (" " + g["name"] if g["name"] else "") \
+            + (" ─ " + g["suffix"] if g["suffix"] else "")
+        lines.append(([(" " + head, "1;97")], None))
+        lines += issue_lines(by[g["parent"]])
+    if rest:
+        if seen:
+            lines.append(([(" その他 DXP（優先の表に無い課題）", "1;97")], None))
+        lines += issue_lines(rest)
+    if tree["next"]:
+        lines.append(([(" 次にやること", "1")], None))
+        lines += [([("   " + step, None)], None) for step in tree["next"]]
     return lines
 
 
