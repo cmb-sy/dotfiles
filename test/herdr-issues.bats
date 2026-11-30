@@ -132,6 +132,9 @@ box() {
   printf '%s\n' '⏺ 前の返答の最後の行' '' "$rule" "❯$(printf '\302\240')$1" "$rule" '  status line'
 }
 
+# warning: the emoji Claude puts in a heading that asks the user to decide (U+26A0 U+FE0F).
+warning() { printf '\342\232\240\357\270\217'; }
+
 # faint <text>: <text> drawn faint (SGR 2), as Claude Code draws a suggestion.
 faint() { printf '\033[0m\033[2m%s\033[0m' "$1"; }
 
@@ -435,7 +438,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   states | grep -qxF "|#21|【作業中】|1分前|決めてほしい — o/a の題 21"
-  states | grep -qxF "|#22|【指示待ち】|2分前|落ちた — o/a の題 22"
+  states | grep -qxF "|#22|【あなた待ち】|2分前|許可待ち|落ちた — o/a の題 22"
   states | grep -qxF "|gamma|【指示待ち】|3分前"
   # The tag column has its own words (【作業中】); the other columns have none of these.
   [ "$(cells | grep -cE 'あなたの番|要対応|作業中|完了|回答済み|待機|片付け候補|未読|▶|●|✓')" -eq 0 ]
@@ -708,6 +711,42 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(order '#22[0-9]+')" = "#2208 #2207 #2204 #2203 #2202 #2205 #2206 #2201 " ]
   # The section keeps its place by its newest row (2201), ahead of lib.
   [ "$(heads | tr '\n' ' ')" = "dxp lib " ]
+}
+
+@test "blocked のペインがあれば【あなた待ち】許可待ちにする" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 a'),$(tab w1:t2 '#13 b')" \
+    "$(ag w1:t1 blocked s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#12|【あなた待ち】|1分前|許可待ち|a — o/a の題 12"
+  states | grep -qxF "|#13|【指示待ち】|2分前|b — o/a の題 13"
+}
+
+@test "idle のペインの最後の返答の見出しが ⚠️ か【要判断】なら【あなた待ち】判断の依頼にする" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma),$(tab w1:t4 delta)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4)"
+  reply s1 "## $(warning) [2498] 方針を決めてほしい"
+  reply s2 '## 【要判断】 [a] どちらにするか'
+  # A newer heading settles the ask before it.
+  reply s3 "## $(warning) [x] 決めてほしい"
+  reply s3 '## ✅ [x] 決まったので直した'
+  # Only a heading's own mark asks: a plain heading with the emoji below it does not.
+  reply s4 "## 作業の報告
+
+注意: $(warning) は見出しではない"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  log_at s4 240
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q "^|alpha|【あなた待ち】|1分前|判断の依頼"
+  states | grep -q "^|beta|【あなた待ち】|2分前|判断の依頼"
+  states | grep -qxF "|gamma|【指示待ち】|3分前"
+  states | grep -qxF "|delta|【指示待ち】|4分前"
 }
 
 @test "Resily/dxp のタブは今日動いていなくても出し、ほかの節は今日の行だけのまま" {

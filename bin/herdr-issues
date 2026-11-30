@@ -30,7 +30,9 @@
 # beside the issue's title; "none" leaves it empty. The tag ahead of the
 # summary is 【作業中】 while an agent of the row works, 【あなた待ち】「…」
 # while an idle pane's Claude input box holds text not yet sent (not the faint
-# suggestion Claude Code puts in an empty box), else for an issue of Resily/dxp
+# suggestion Claude Code puts in an empty box), 【あなた待ち】許可待ち while one
+# is blocked, 【あなた待ち】判断の依頼 while an idle one's last reply heading asks
+# for a decision ("## 【要判断】" or "## ⚠️"), else for an issue of Resily/dxp
 # the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
 # hour old (its 作業中 is 【あなた待ち】 when no Claude on the issue works),
 # else 【指示待ち】.
@@ -126,6 +128,11 @@ HEADING = re.compile(r"^##\s*【[^】\n]+】\s*(?:\[[^\]\n]*\]\s*)?(.*?)\s*$", r
 HEADING_MARK = "【".encode()
 # How far back from the end of a transcript to look for the last reply heading.
 REPLY_SCAN = 2 << 20
+# Any reply heading, for its tag: "## 【要判断】 …" gives 要判断, the emoji form
+# "## ⚠️ [作業名] …" gives its symbol; a plain "## 見出し" gives none.
+REPLY_HEAD = re.compile(r"^##[ \t]*(【[^】\n]+】|\S)", re.M)
+# Reply tags that ask the user to decide.
+ASK_TAGS = ("要判断", chr(0x26A0))
 # A long tab label gives way so the other columns stay put.
 ISSUE_WIDTH = 24
 # Repository headings on a screen: bold bright white on one dark blue band.
@@ -302,24 +309,42 @@ def transcripts(sessions):
     return found
 
 
-def reply_heading(record):
-    # The conclusion in the heading of a reply by the session's own Claude, or None.
+def reply_texts(record):
+    # The text parts of a reply by the session's own Claude; none for anything else.
     if not isinstance(record, dict) or record.get("type") != "assistant" \
             or record.get("isSidechain"):
-        return None
+        return []
     message = record.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
         content = [{"type": "text", "text": content}]
-    for part in content if isinstance(content, list) else ():
-        if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-            m = HEADING.search(part["text"])
-            if m:
-                return clean(m.group(1).replace("`", ""))
+    return [part["text"] for part in content if isinstance(part, dict)
+            and part.get("type") == "text" and isinstance(part.get("text"), str)] \
+        if isinstance(content, list) else []
+
+
+def reply_heading(record):
+    # The conclusion in the heading of a reply by the session's own Claude, or None.
+    for text in reply_texts(record):
+        m = HEADING.search(text)
+        if m:
+            return clean(m.group(1).replace("`", ""))
     return None
 
 
-def scan_reply(path, size):
+def reply_tag(record):
+    # The tag of the first heading in a reply by the session's own Claude, or None.
+    for text in reply_texts(record):
+        for m in REPLY_HEAD.finditer(text):
+            head = m.group(1)
+            if head.startswith("【"):
+                return head[1:-1]
+            if unicodedata.category(head) == "So":
+                return head
+    return None
+
+
+def scan_reply(path, size, find=reply_heading, mark=HEADING_MARK):
     start = max(0, size - REPLY_SCAN)
     try:
         with open(path, "rb") as f:
@@ -329,10 +354,10 @@ def scan_reply(path, size):
         return None
     for line in reversed(lines[1:] if start else lines):
         # Most lines are tool traffic: skip them unparsed.
-        if b'"assistant"' not in line or HEADING_MARK not in line:
+        if b'"assistant"' not in line or mark not in line:
             continue
         try:
-            found = reply_heading(json.loads(line))
+            found = find(json.loads(line))
         except ValueError:
             continue
         # The newest heading decides, even when its conclusion is empty.
@@ -344,16 +369,21 @@ def scan_reply(path, size):
 replies = {}
 
 
-def last_reply(path):
+def last_reply(path, find=reply_heading, mark=HEADING_MARK):
     # Rescanned only when the transcript changed since the last redraw.
     try:
         st = os.stat(path)
     except OSError:
         return None
-    stamp = (st.st_size, st.st_mtime_ns)
-    if path not in replies or replies[path][0] != stamp:
-        replies[path] = (stamp, scan_reply(path, st.st_size))
-    return replies[path][1]
+    stamp, key = (st.st_size, st.st_mtime_ns), (path, find)
+    if key not in replies or replies[key][0] != stamp:
+        replies[key] = (stamp, scan_reply(path, st.st_size, find, mark))
+    return replies[key][1]
+
+
+def last_tag(path):
+    # The tag of the newest reply heading in a transcript, or None.
+    return last_reply(path, reply_tag, b"## ") if path else None
 
 
 def summary_modes():
@@ -602,16 +632,18 @@ def build(t, me):
         # The newest transcript of the tab's agents gives its time, reply and pane.
         last, path, pane, staff = None, None, text(crew[0].get("pane_id")), []
         for a in crew:
-            mine = None
+            mine, own = None, None
             for p in files.get(session(a), ()):
                 at = activity(p)
                 if path is None:
                     path, pane = p, text(a.get("pane_id"))
                 if at is not None and (last is None or at > last):
                     last, path, pane = at, p, text(a.get("pane_id"))
+                if own is None:
+                    own = p
                 if at is not None and (mine is None or at > mine):
-                    mine = at
-            staff.append({"pane": text(a.get("pane_id")), "last": mine,
+                    mine, own = at, p
+            staff.append({"pane": text(a.get("pane_id")), "last": mine, "path": own,
                           "status": clean(text(a.get("agent_status")))})
         # The marker leads the label, so the issue is read from what follows it.
         marker, label = split_marker(clean(text(tab.get("label"))), marks)
@@ -681,24 +713,34 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
-        # The pane that decides the tag is the one Enter goes to; when no pane
-        # decides, it is the lead tab's newest.
-        working = [a for a in r["agents"] if a["status"] == "working"]
-        waiting = [a for a in r["agents"] if inputs.get(a["pane"])]
-        if working:
-            r["tag"], r["detail"], r["pane"] = "作業中", "", newest_agent(working)["pane"]
-        elif waiting:
-            a = newest_agent(waiting)
-            r["tag"], r["detail"], r["pane"] = \
-                "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
-        elif r["repo"] == DXP_REPO and r["number"] in sync:
-            r["tag"], r["detail"] = sync[r["number"]]
-            # In progress for the sync, yet no Claude on it works: the user's move.
-            if r["tag"] == "作業中" and r["agents"]:
-                r["tag"] = "あなた待ち"
-        else:
-            r["tag"], r["detail"] = "指示待ち", ""
+        r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync)
     return fresh, len(rows) - len(fresh)
+
+
+def decide(r, inputs, sync):
+    # (tag, detail, pane): whose move the row is, and the pane that says so,
+    # which Enter goes to; when no pane decides, the lead tab's newest.
+    agents = r["agents"]
+    working = [a for a in agents if a["status"] == "working"]
+    if working:
+        return "作業中", "", newest_agent(working)["pane"]
+    waiting = [a for a in agents if inputs.get(a["pane"])]
+    if waiting:
+        a = newest_agent(waiting)
+        return "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
+    blocked = [a for a in agents if a["status"] == "blocked"]
+    if blocked:
+        return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
+    asking = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) in ASK_TAGS]
+    if asking:
+        return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
+    if r["repo"] == DXP_REPO and r["number"] in sync:
+        tag, detail = sync[r["number"]]
+        # In progress for the sync, yet no Claude on it works: the user's move.
+        if tag == "作業中" and agents:
+            tag = "あなた待ち"
+        return tag, detail, r["pane"]
+    return "指示待ち", "", r["pane"]
 
 
 def newest_agent(agents):
