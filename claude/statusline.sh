@@ -300,19 +300,31 @@ if [ -s "$HANDY_SETTINGS" ]; then
 fi
 
 # ==============================================================================
-# [7] Assemble: what is left (context, 5h, 7d) on the first line, everything
-# else on the second, sections parted by " · ".
+# [7] Assemble one line, sections parted by " · ". When it would not fit in
+# $COLUMNS, the directory starts a second line instead of wrapping mid-way.
+# Widths come from unicodedata: emoji and CJK take two columns, which wc -m
+# miscounts.
 # ==============================================================================
 
-line1=""
-for s in "$sec_ctx" "$sec_limits"; do
-  [ -n "$s" ] && line1="${line1:+${line1}${SEP}}${s}"
+out=""
+for s in "$sec_ctx" "$sec_limits" "$sec_model" "$sec_account" "$sec_voice"; do
+  [ -n "$s" ] && out="${out:+${out}${SEP}}${s}"
 done
-line2=""
-for s in "$sec_model" "$sec_account" "$sec_voice" "$sec_dir"; do
-  [ -n "$s" ] && line2="${line2:+${line2}${SEP}}${s}"
-done
-out="$line1"
-[ -n "$line2" ] && out="${out:+${out}$'\n'}${line2}"
+if [ -n "$sec_dir" ]; then
+  whole="${out:+${out}${SEP}}${sec_dir}"
+  out="$whole"
+  # bash turns an empty COLUMNS into 0; only a real width counts.
+  if is_int "${COLUMNS:-}" && [ "$COLUMNS" -gt 20 ]; then
+    wide=$(printf '%s' "$whole" | python3 -I -c '
+import re, sys, unicodedata
+s = re.sub(r"\x1b\[[0-9;]*m", "", sys.stdin.read())
+print(sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") or 0xFE00 <= ord(c) <= 0xFE0F
+          else 2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in s))' 2>/dev/null)
+    # Two columns spare: Claude Code clips a line that touches the edge.
+    if is_int "$wide" && [ "$wide" -gt $(( COLUMNS - 2 )) ]; then
+      out="${whole%"${SEP}${sec_dir}"}"$'\n'"${sec_dir}"
+    fi
+  fi
+fi
 
 printf '%s\n' "$out"
