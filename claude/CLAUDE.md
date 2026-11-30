@@ -142,7 +142,8 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 | 経路 | 該当 |
 |---|---|
-| `/debug-flow` | バグ起点（症状+再現手順がある） |
+| `/debug-quick` | バグ起点の既定（症状+再現手順）。再現テスト→原因→最小修正→独立確認 1 回 |
+| `/debug-flow` | 大きなバグ（修正が 3 ファイル以上・API/DB/インフラ・原因が絞れない） |
 | `/feature-dev` | 仕事リポジトリで Verification Contract 発動規模（3ファイル以上・backend/API 変更・infrastructure 変更） |
 | `/pptx-dev` | プレゼン資料 |
 | superpowers 標準フロー | それ以外（dotfiles・1〜2ファイルの変更・実験・使い捨て） |
