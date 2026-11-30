@@ -135,7 +135,6 @@ CURSOR_STYLE = "1;7"
 TODAY_STYLE = "1;32"
 # Agent states, busiest first: a row shows the busiest of its tabs' agents.
 STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
-STATUS_STYLE = {"working": "1;32", "blocked": "1;33", "waiting": "1;33", "idle": "90"}
 # The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
 TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "相手待ち": "33", "優先待ち": "36",
              "未着手": "90", "済み": "90", "指示待ち": "90"}
