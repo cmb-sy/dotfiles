@@ -69,6 +69,8 @@ EOF
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
   # Panes' screens (see screen); a pane without one cannot be read.
   export FAKE_READ="$TEST_TMPDIR/screens"
+  # The dxp sync's state file (see dxp_status); absent unless a test writes it.
+  export HERDR_ISSUES_STATUS_FILE="$TEST_TMPDIR/dxp-status.json"
   # The user's markers (herdr-mark), never the real set. 🌲 has no meaning.
   export HERDR_MARKS_FILE="$TEST_TMPDIR/marks.tsv"
   printf '%s\t%s\n' '📤' '返事待ち' '✅' '自分の分は完了・クローズ待ち' '🔥' '進行中' '🟢' 'general' '🌲' '' > "$HERDR_MARKS_FILE"
@@ -131,6 +133,16 @@ box() {
 
 # faint <text>: <text> drawn faint (SGR 2), as Claude Code draws a suggestion.
 faint() { printf '\033[0m\033[2m%s\033[0m' "$1"; }
+
+# dxp_repo: the workspace "dxp" is Resily/dxp, as with the user's checkout,
+# which has no origin remote.
+dxp_repo() { printf '%s\n' 'dxp  Resily/dxp' > "$HERDR_ISSUES_REPOS"; }
+
+# dxp_status <written_at> <entries>: the dxp sync's state file, its issues
+# object holding <entries> ('"2214": {"label": "相手待ち", "detail": "…"}, …').
+dxp_status() {
+  printf '{"written_at": %s, "issues": {%s}}\n' "$1" "$2" > "$HERDR_ISSUES_STATUS_FILE"
+}
 
 # tx <session_id>: that session's transcript.
 tx() { printf '%s' "$TEST_TMPDIR/acct/projects/p/$1.jsonl"; }
@@ -556,6 +568,120 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   states | grep -qxF "|#12 (2タブ)|working|1分前|【作業中】|前半 — o/a の題 12"
+}
+
+@test "Resily/dxp の行は状態ファイルの札と中身を出し、札ごとに色を分ける" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR #2543 のレビュー"},
+    "2215": {"label": "優先待ち", "detail": "#2214 が先", "priority": 2}, "2216": {"label": "未着手"},
+    "2217": {"label": "済み", "detail": ""}, "2218": {"label": "作業中", "detail": "画面の文言を直す"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2215),$(tab w1:t3 2216),$(tab w1:t4 2217),$(tab w1:t5 2218)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5)"
+  for i in 1 2 3 4 5; do log_at "s$i" $((i * 60)); done
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR #2543 のレビュー|Resily/dxp の題 2214"
+  states | grep -qxF "|#2215|idle|2分前|【優先待ち】#2214 が先|Resily/dxp の題 2215"
+  states | grep -qxF "|#2216|idle|3分前|【未着手】|Resily/dxp の題 2216"
+  states | grep -qxF "|#2217|idle|4分前|【済み】|Resily/dxp の題 2217"
+  states | grep -qxF "|#2218|idle|5分前|【作業中】画面の文言を直す|Resily/dxp の題 2218"
+  run tty_once
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】PR #2543 のレビュー\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[36m【優先待ち】#2214 が先\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m【未着手】\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m【済み】\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】画面の文言を直す\e[0m'
+}
+
+@test "状態ファイルは Resily/dxp の行だけに使い、【作業中】と【あなた待ち】のほうを先にする" {
+  dxp_repo
+  repo ra o/a
+  dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー"},
+    "2215": {"label": "未着手"}, "12": {"label": "済み"}'
+  state "$(ws w1 dxp),$(ws w2 app)" "$(tab w1:t1 2214),$(tab w1:t2 2215),$(tab w2:t1 '#12 ログイン修正')" \
+    "$(ag w1:t1 working s1),$(ag w1:t2 idle s2),$(ag w2:t1 idle s3 "$TEST_TMPDIR/ra")"
+  screen w1:ps2 "$(box '続きをお願い')"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|working|1分前|【作業中】|Resily/dxp の題 2214"
+  states | grep -qxF "|#2215|idle|2分前|【あなた待ち】「続きをお願い」|Resily/dxp の題 2215"
+  # Another repository's #12 is not dxp's issue 12.
+  states | grep -qxF "|#12|idle|3分前|【指示待ち】|ログイン修正 — o/a の題 12"
+}
+
+@test "状態ファイルが 1 時間より古ければ、札の中身に（同期 n 時間前）を添える" {
+  dxp_repo
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2216)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  log_at s1 60
+  log_at s2 120
+  entries='"2214": {"label": "相手待ち", "detail": "PR のレビュー"}, "2216": {"label": "未着手"}'
+  dxp_status $((NOW - 3600)) "$entries"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー|Resily/dxp の題 2214"
+  dxp_status $((NOW - 3601)) "$entries"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー（同期 1 時間前）|Resily/dxp の題 2214"
+  states | grep -qxF "|#2216|idle|2分前|【未着手】（同期 1 時間前）|Resily/dxp の題 2216"
+  dxp_status $((NOW - 3 * 3600 - 3599)) "$entries"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー（同期 3 時間前）|Resily/dxp の題 2214"
+}
+
+@test "状態ファイルが無い・読めない・壊れている・形が違えば、黙って【指示待ち】にする" {
+  dxp_repo
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  good='{"label": "相手待ち", "detail": "PR のレビュー"}'
+  for body in '' 'not json' "$(printf '\377\376')" '[]' "{\"written_at\": $NOW}" \
+      "{\"written_at\": \"$NOW\", \"issues\": {\"2214\": $good}}" \
+      "{\"written_at\": true, \"issues\": {\"2214\": $good}}" \
+      "{\"written_at\": NaN, \"issues\": {\"2214\": $good}}" \
+      "{\"written_at\": -Infinity, \"issues\": {\"2214\": $good}}" \
+      "{\"written_at\": $NOW, \"issues\": [$good]}" \
+      "{\"written_at\": $NOW, \"issues\": {\"2214\": \"相手待ち\"}}" \
+      "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": \"あなた待ち\"}}}" \
+      "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": [\"相手待ち\"]}}}" \
+      "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": \"相手待ち\", \"detail\": 5}}}"; do
+    printf '%s' "$body" > "$HERDR_ISSUES_STATUS_FILE"
+    run --separate-stderr "$CMD" --once
+    echo "body=$body"
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+    states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+  done
+  rm -f "$HERDR_ISSUES_STATUS_FILE"
+  run --separate-stderr "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+  # A directory where the file should be cannot be read.
+  mkdir "$HERDR_ISSUES_STATUS_FILE"
+  run --separate-stderr "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+}
+
+@test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
+  dxp_repo
+  dxp_status "$NOW" "\"2214\": {\"label\": \"相手待ち\", \"detail\": \"赤$(u 001b)[31mい中身$(u 202e)\"}"
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2215)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  screen w1:ps2 "$(box "打った$(printf '\033')]0;evil$(printf '\007')字$(printf '\342\200\256')")"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | tr -d '\033\007')" = "$output" ]
+  [ "$(printf '%s\n' "$output" | grep -cF "$(printf '\342\200\256')")" -eq 0 ]
+  printf '%s\n' "$output" | grep -qF "【相手待ち】赤"
+  printf '%s\n' "$output" | grep -qF "【あなた待ち】「打った"
 }
 
 @test "title モードは返答に見出しがあっても、タブ名の残りと issue タイトルを概要にする" {

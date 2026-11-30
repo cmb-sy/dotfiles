@@ -29,7 +29,9 @@
 # beside the issue's title; "none" leaves it empty. The tag ahead of the
 # summary is 【作業中】 while an agent of the row works, 【あなた待ち】「…」
 # while an idle pane's Claude input box holds text not yet sent (not the faint
-# suggestion Claude Code puts in an empty box), else 【指示待ち】.
+# suggestion Claude Code puts in an empty box), else for an issue of Resily/dxp
+# the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
+# hour old, else 【指示待ち】.
 # Rows and repositories go newest first;
 # rows the user marked 🟢 always show, and the rest show only if they moved
 # today; the others collapse into one count. Tabs without a Claude
@@ -44,6 +46,8 @@
 # HERDR_ISSUES_SUMMARY ("<workspace> <last|title|none>" lines, one per workspace
 # name; invalid lines are ignored, unlisted workspaces use last; default
 # ~/.config/dotfiles-local/herdr-issues-summary),
+# HERDR_ISSUES_STATUS_FILE (the dxp sync's state file; default
+# ~/.local/state/herdr/dxp-status.json, ignored when missing or malformed),
 # HERDR_ISSUES_SOCKET (herdr's API socket, used to keep the board's
 # workspace first), HERDR_ISSUES_SELF (tab to leave out; by default
 # the tab of $HERDR_PANE_ID).
@@ -73,7 +77,7 @@ if ! command -v "$herdr" >/dev/null 2>&1; then
 fi
 
 IFS= read -r -d '' program <<'PY' || true
-import json, os, re, select, signal, subprocess, sys, termios, threading, time, tty, unicodedata
+import json, math, os, re, select, signal, subprocess, sys, termios, threading, time, tty, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -97,6 +101,14 @@ CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "he
 # The user's markers, "<marker><TAB><meaning>" per line (bin/lib/herdr-marks.sh).
 MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "marks.tsv")
+# What the dxp sync (the github-sync skill) last saw of each Resily/dxp issue:
+# {"written_at": epoch, "issues": {"<number>": {"label": tag, "detail": text}}}.
+STATUS_FILE = os.environ.get("HERDR_ISSUES_STATUS_FILE") or os.path.join(
+    HOME, ".local", "state", "herdr", "dxp-status.json")
+DXP_REPO = "Resily/dxp"
+SYNC_TAGS = ("作業中", "相手待ち", "優先待ち", "未着手", "済み")
+# A state file older than this says how many hours old it is.
+STALE_AFTER = 3600
 DAY = 86400
 CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
@@ -120,7 +132,8 @@ TODAY_STYLE = "1;32"
 STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
 STATUS_STYLE = {"working": "1;32", "blocked": "1;33", "waiting": "1;33", "idle": "90"}
 # The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
-TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "指示待ち": "90"}
+TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "相手待ち": "33", "優先待ち": "36",
+             "未着手": "90", "済み": "90", "指示待ち": "90"}
 # Unsent text shown in 【あなた待ち】「…」 is cut at this many columns.
 INPUT_WIDTH = 30
 # How many of a pane's last lines are read for its Claude input box.
@@ -533,6 +546,31 @@ def typed(pane):
     return clean(box[1:] if box.startswith("❯") else box)
 
 
+def dxp_status(t):
+    # {issue number: (tag, detail)} from the dxp sync's state file; once the
+    # file is older than STALE_AFTER, each detail says by how many hours.
+    # A missing or malformed file gives {}, a malformed entry is skipped.
+    try:
+        with open(STATUS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    written = data.get("written_at") if isinstance(data, dict) else None
+    issues = data.get("issues") if isinstance(data, dict) else None
+    if isinstance(written, bool) or not isinstance(written, (int, float)) \
+            or not math.isfinite(written) or not isinstance(issues, dict):
+        return {}
+    age = t - written
+    note = "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""
+    out = {}
+    for key, entry in issues.items():
+        if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
+                or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
+            continue
+        out[int(key)] = (entry["label"], clean(entry.get("detail", "")) + note)
+    return out
+
+
 def build(t, me):
     # Fresh rows and how many went stale.
     tabs = entries("tabs", "tab", "list")
@@ -610,6 +648,7 @@ def build(t, me):
         titles, screens = pool.map(issue, lookups), pool.map(typed, reads)
         infos, inputs = dict(zip(lookups, titles)), dict(zip(reads, screens))
     modes = summary_modes()
+    sync = dxp_status(t)
     for r in fresh:
         info = infos.get((r["repo"], r["number"]))
         mode = modes.get(r["ws"], "last")
@@ -633,6 +672,8 @@ def build(t, me):
             r["tag"], r["detail"] = "作業中", ""
         elif unsent:
             r["tag"], r["detail"] = "あなた待ち", "「%s」" % shorten(unsent, INPUT_WIDTH)
+        elif r["repo"] == DXP_REPO and r["number"] in sync:
+            r["tag"], r["detail"] = sync[r["number"]]
         else:
             r["tag"], r["detail"] = "指示待ち", ""
     return fresh, len(rows) - len(fresh)
