@@ -36,7 +36,10 @@
 # the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
 # hour old (its 作業中 is 【あなた待ち】 when no Claude on the issue works),
 # else 【指示待ち】. Every redraw looks at the sync's file and reads it again
-# once it changed, so each sync shows without restarting the board.
+# once it changed, so each sync shows without restarting the board. Every
+# issue in that file is a row of the dxp section, a tab on it or not; a row
+# without a tab shows the issue's title as dxp-sync shortens it, has no time,
+# and Enter on it only says タブがありません on the top line.
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
@@ -113,7 +116,11 @@ MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
 STATUS_FILE = os.environ.get("HERDR_ISSUES_STATUS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "dxp-status.json")
 DXP_REPO = "Resily/dxp"
-SYNC_TAGS = ("作業中", "相手待ち", "優先待ち", "未着手", "済み")
+SYNC_TAGS = ("あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "済み")
+# What dxp-sync strips from an issue title for its plain title: leading
+# "[試験]", "【DXP】", "#13957" marks, and a trailing "_a_12" test number.
+TITLE_HEAD = re.compile(r"\s*(?:\[[^\]]*\]|【[^】]*】|#\d+(?=\s|\[|【|$))\s*")
+TITLE_TAIL = re.compile(r"\s*_[A-Za-z]_\d+(?:_\d+)*\s*$")
 # How a dxp section orders its rows by tag: the user's move first, done last.
 URGENCY = ["あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "指示待ち", "済み"]
 # A state file older than this says how many hours old it is.
@@ -165,6 +172,7 @@ BIDI = {chr(c) for c in (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(
 EMOJI_PARTS = {chr(c) for c in (0x200D, 0x20E3, 0xFE0E, 0xFE0F)}
 
 REFRESH = 5
+NOTICE_FOR = 3
 # SGR mouse reports (ESC [ < button ; column ; row, then M or m); up and down
 # arrows in any form a terminal sends them, modifiers included (ESC [ A,
 # ESC [ 1 ; 9 A, ESC O A); other escapes; single keys.
@@ -585,24 +593,35 @@ def typed(pane):
 status_cache = {}
 
 
+def plain_title(title):
+    # The title as dxp-sync shows it: its leading marks and trailing test
+    # number gone; the whole title when nothing else is left.
+    text, m = title, TITLE_HEAD.match(title)
+    while m:
+        text = text[m.end():]
+        m = TITLE_HEAD.match(text)
+    return TITLE_TAIL.sub("", text).strip() or title.strip()
+
+
 def dxp_status(t):
-    # {issue number: (tag, detail)} from the dxp sync's state file; once the
-    # file is older than STALE_AFTER, each detail says by how many hours.
+    # ({issue number: (tag, detail)}, {issue number: plain title}) from the dxp
+    # sync's state file; once the file is older than STALE_AFTER, each detail
+    # says by how many hours.
     # A missing or malformed file gives {}. Every redraw looks at the file,
     # and reads it again only once it changed.
     try:
         st = os.stat(STATUS_FILE)
     except OSError:
-        return {}
+        return {}, {}
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
     if status_cache.get("stamp") != stamp:
         status_cache.update(stamp=stamp, data=read_status())
     data = status_cache["data"]
     if data is None:
-        return {}
+        return {}, {}
     age = t - data["written"]
     note = "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""
-    return {n: (tag, detail + note) for n, (tag, detail) in data["issues"].items()}
+    return {n: (tag, detail + note) for n, (tag, detail) in data["issues"].items()}, data["titles"]
 
 
 def read_status():
@@ -618,13 +637,15 @@ def read_status():
     if isinstance(written, bool) or not isinstance(written, (int, float)) \
             or not math.isfinite(written) or not isinstance(issues, dict):
         return None
-    out = {}
+    out, titles = {}, {}
     for key, entry in issues.items():
         if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
                 or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
             continue
         out[int(key)] = (entry["label"], clean(entry.get("detail", "")))
-    return {"written": written, "issues": out}
+        if isinstance(entry.get("title"), str) and clean(entry["title"]):
+            titles[int(key)] = plain_title(clean(entry["title"]))
+    return {"written": written, "issues": out, "titles": titles}
 
 
 def build(t, me):
@@ -702,12 +723,23 @@ def build(t, me):
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
                          status=busiest(e["status"] for e in group),
                          agents=[a for e in group for a in e["agents"]]))
+    sync, titled = dxp_status(t)
+    # Every issue in the sync's file is a row, with a tab on it or without,
+    # in the section of the dxp tabs.
+    have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
+    home = next((r["ws"] for r in rows if r["dxp"]), None) \
+        or next((w for w, repo in mapped.items() if repo == DXP_REPO), DXP_REPO.split("/")[1])
+    rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
+              "ws": home, "status": "", "number": n, "repo": DXP_REPO, "dxp": True, "agents": [],
+              "count": 0} for n in sorted(sync) if n not in have]
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
     fresh = [r for r in rows if SHOW["all"] or r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
-    lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
+    # A row without a tab takes its title from the sync's file when it has one.
+    lookups = sorted({(r["repo"], r["number"]) for r in fresh
+                      if r["repo"] and not (r["tab"] is None and r["number"] in titled)})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.
     reads = sorted({a["pane"] for r in fresh if r["status"] != "working"
                     for a in r["agents"] if a["status"] == "idle" and a["pane"]})
@@ -715,8 +747,8 @@ def build(t, me):
         titles, screens = pool.map(issue, lookups), pool.map(typed, reads)
         infos, inputs = dict(zip(lookups, titles)), dict(zip(reads, screens))
     modes = summary_modes()
-    sync = dxp_status(t)
     for r in fresh:
+        r["key"] = r["tab"] or "#%d" % r["number"]
         info = infos.get((r["repo"], r["number"]))
         mode = modes.get(r["ws"], "last")
         conclusion = last_reply(r["path"]) if mode == "last" and r["path"] else None
@@ -734,6 +766,9 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
+        if r["tab"] is None:
+            # A row without a tab has no conversation: its issue's title is all it has.
+            r["summary"] = titled.get(r["number"]) or fallback
         r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync)
     return fresh, len(rows) - len(fresh)
 
@@ -888,7 +923,7 @@ def styles(r, t):
 def table(rows, t, band=None):
     # Each repository's name, then its rows, with a gap between repositories.
     # Given a width, the name is a coloured band that wide; without one it is plain text.
-    # Each line is (pieces, tab id or None); columns line up across repositories.
+    # Each line is (pieces, row key or None); columns line up across repositories.
     widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(4)]
     lines = []
     for name, group in sections(rows):
@@ -907,7 +942,7 @@ def table(rows, t, band=None):
                 pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
             if r["summary"]:
                 pieces.append((r["summary"], "1"))
-            lines.append((pieces, r["tab"]))
+            lines.append((pieces, r["key"]))
     return lines
 
 
@@ -960,7 +995,7 @@ SHOW = {"all": os.environ.get("HERDR_ISSUES_ALL") == "1"}
 RELOAD = {"now": False}
 
 
-def draw(data, size, chosen, armed=False):
+def draw(data, size, chosen, armed=False, notice=None):
     # Paint one frame from the top left. `chosen` is the cursor's (tab id, index):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
@@ -969,7 +1004,8 @@ def draw(data, size, chosen, armed=False):
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
-    screen = [([("issue 一覧", "1;4")] + (warn if armed else [(note, "90")]), None), ([], None)]
+    top = warn if armed else [("  " + notice, "1;33")] if notice else [(note, "90")]
+    screen = [([("issue 一覧", "1;4")] + top, None), ([], None)]
     if error is not None:
         screen.append(([("herdr の状態を読めません: %s" % error, "31")], None))
     else:
@@ -1043,13 +1079,23 @@ def read_input(buf):
     return stop, events, rest
 
 
-def focus(tab, board):
+def row_of(key, board):
+    # The board's row with that key: its tab id, or "#<number>" without a tab.
+    return next((r for r in (board[1] if board else []) if r.get("key") == key), None)
+
+
+def focus(key, board):
     # The pane behind the row's tag through herdr's agent focus; the row's tab
-    # when there is no pane or herdr cannot focus it.
-    rows = board[1] if board else []
-    pane = next((r.get("pane") for r in rows if r.get("tab") == tab), "")
-    if not (pane and herdr_call("agent", "focus", pane, timeout=5)):
-        herdr_call("tab", "focus", tab, timeout=5)
+    # when there is no pane or herdr cannot focus it. A row without a tab has
+    # nowhere to go: the notice that says so, else None.
+    r = row_of(key, board)
+    if r is None:
+        return None
+    if not r["tab"]:
+        return "タブがありません"
+    if not (r["pane"] and herdr_call("agent", "focus", r["pane"], timeout=5)):
+        herdr_call("tab", "focus", r["tab"], timeout=5)
+    return None
 
 
 BOARD = "📋 issue 一覧"
@@ -1108,11 +1154,13 @@ def jump(script):
 GREEN = "🟢"
 
 
-def toggle_green(tab, board):
+def toggle_green(key, board):
     # g puts 🟢 on the cursor row's tab, or takes it off if it is there.
-    rows = board[1] if board else []
-    marker = next((r.get("marker", "") for r in rows if r.get("tab") == tab), "")
-    args = ["off"] if marker.startswith(GREEN) else ["set", GREEN]
+    r = row_of(key, board)
+    if not (r and r["tab"]):
+        return
+    tab = r["tab"]
+    args = ["off"] if r["marker"].startswith(GREEN) else ["set", GREEN]
     try:
         subprocess.run([os.path.join(os.path.dirname(sys.argv[-1]), "herdr-mark"), *args],
                        env={**os.environ, "HERDR_MARK_TAB": tab}, stdin=subprocess.DEVNULL,
@@ -1161,13 +1209,17 @@ def live():
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
         source, born = sys.argv[2], os.stat(sys.argv[2]).st_mtime
+        # A short notice on the top line, gone after NOTICE_FOR seconds or at the next key.
+        notice, until = None, 0
         while True:
             if fresh.is_set():
                 fresh.clear()
                 board, dirty = latest[0], True
+            if notice and time.time() > until:
+                notice, dirty = None, True
             if dirty or os.get_terminal_size() != size:
                 size = os.get_terminal_size()
-                hits, order, chosen = draw(board, size, chosen, armed is not None)
+                hits, order, chosen = draw(board, size, chosen, armed is not None, notice)
                 dirty = False
             ready, _, _ = select.select([fd], [], [], 0.1)
             if not ready:
@@ -1183,13 +1235,17 @@ def live():
                 return 0
             stop, events, pending = read_input(pending + data)
             for event in events:
+                notice = None
                 if event[0] == "delete" and chosen[0]:
-                    if armed == chosen[0]:
-                        herdr_call("tab", "close", armed)
-                        armed = None
-                        wake.set()
-                    else:
-                        armed = chosen[0]
+                    row = row_of(chosen[0], board)
+                    # A row without a tab has nothing to close.
+                    if row and row["tab"]:
+                        if armed == chosen[0]:
+                            herdr_call("tab", "close", row["tab"])
+                            armed = None
+                            wake.set()
+                        else:
+                            armed = chosen[0]
                     dirty = True
                     continue
                 # Any other key or click calls the close off.
@@ -1204,11 +1260,11 @@ def live():
                     SHOW["all"] = not SHOW["all"]
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
-                    focus(chosen[0], board)
+                    notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
                 elif event[0] == "click" and event[1] in hits:
-                    tab = hits[event[1]]
-                    focus(tab, board)
-                    chosen = (tab, order.index(tab))
+                    key = hits[event[1]]
+                    notice, until = focus(key, board), time.time() + NOTICE_FOR
+                    chosen = (key, order.index(key))
                 # Repaint now from the rows in hand; a fetch waits for the timer.
                 dirty = True
             if stop:

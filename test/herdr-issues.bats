@@ -672,7 +672,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
       "{\"written_at\": -Infinity, \"issues\": {\"2214\": $good}}" \
       "{\"written_at\": $NOW, \"issues\": [$good]}" \
       "{\"written_at\": $NOW, \"issues\": {\"2214\": \"相手待ち\"}}" \
-      "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": \"あなた待ち\"}}}" \
+      "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": \"保留\"}}}" \
       "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": [\"相手待ち\"]}}}" \
       "{\"written_at\": $NOW, \"issues\": {\"2214\": {\"label\": \"相手待ち\", \"detail\": 5}}}"; do
     printf '%s' "$body" > "$HERDR_ISSUES_STATUS_FILE"
@@ -779,6 +779,47 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   states | grep -q "^|#13|【あなた待ち】|3分前|"
   [ "$(order '#1[0-9]')" = "#11 #12 #13 " ]
+}
+
+@test "状態ファイルにありタブの無い課題も dxp の節に出し、題を短くして札の順にタブの行と並べる" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー", "title": "ログインの不具合"},
+    "2501": {"label": "優先待ち", "detail": "#2214 が先", "title": "[ワンプラ総合試験][FE] 通知の文面を直す_a_12"},
+    "2544": {"label": "未着手", "title": "#14178 【DXP】古い API を消す"}, "2545": {"label": "未着手"},
+    "2497": {"label": "済み", "title": "帳票の文字化け"},
+    "2541": {"label": "あなた待ち", "detail": "判断の依頼", "title": "【DXP】 並び順の確認"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(rows | sed -E 's/  +/|/g')" = "$(printf '%s\n' \
+    '|#2541|【あなた待ち】|−|判断の依頼|並び順の確認' \
+    '|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214' \
+    '|#2501|【優先待ち】|−|#2214 が先|通知の文面を直す' \
+    '|#2544|【未着手】|−|古い API を消す' \
+    '|#2545|【未着手】|−|Resily/dxp の題 2545' \
+    '|#2497|【済み】|−|帳票の文字化け')" ]
+  # A title from the state file needs no gh lookup.
+  [ "$(sort "$TEST_TMPDIR/gh-calls" | tr '\n' ' ')" = "issue view 2214 --repo Resily/dxp --json title issue view 2545 --repo Resily/dxp --json title " ]
+}
+
+@test "タブの無い課題の行はカーソルが止まるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "相手待ち"}, "2501": {"label": "優先待ち", "title": "通知の文面を直す"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  # g runs herdr-mark, which calls the herdr on PATH: a fake one notes any call.
+  mkdir -p "$TEST_TMPDIR/path"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/mark-calls"\nexit 1\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/path/herdr"
+  chmod +x "$TEST_TMPDIR/path/herdr"
+  export PATH="$TEST_TMPDIR/path:$PATH"
+  run board 24 100 "wait:通知の文面を直す" "cursor:#2214" key:j "cursor:#2501" 'key:\r' "wait:タブがありません" \
+    key:d key:d key:g "gone:タブがありません" "click:通知の文面を直す" "wait:タブがありません" key:k "cursor:#2214" 'key:\r' key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps1" ]
+  [ ! -e "$TEST_TMPDIR/mark-calls" ]
+  [ "$(printf '%s\n' "$output" | grep -cF 'もう一度 d')" -eq 0 ]
 }
 
 @test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
