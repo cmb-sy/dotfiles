@@ -649,7 +649,7 @@ def build(t, me):
 
     # Rows the user marked 🟢 always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
-    fresh = [r for r in rows if r["marker"].startswith(GREEN) or r["last"] is None
+    fresh = [r for r in rows if SHOW["all"] or r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
     lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.
@@ -884,6 +884,8 @@ def fetch_board(me):
 
 # The first list line on screen, kept between frames.
 VIEW = {"top": 0}
+# a switches the list between today's rows and every row.
+SHOW = {"all": False}
 
 
 def draw(data, size, chosen, armed=False):
@@ -891,7 +893,7 @@ def draw(data, size, chosen, armed=False):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・Cmd+Ctrl+L で並べ替え・q で終了" \
+    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
@@ -960,6 +962,8 @@ def read_input(buf):
             events.append(("delete",))
         elif key == b"g":
             events.append(("green",))
+        elif key == b"a":
+            events.append(("all",))
         elif key in (b"\r", b"\n"):
             events.append(("enter",))
         elif key in (b"q", b"\x03"):
@@ -1116,6 +1120,9 @@ def live():
                     chosen = (order[index], index)
                 elif event[0] == "green" and chosen[0]:
                     toggle_green(chosen[0], board)
+                    wake.set()
+                elif event[0] == "all":
+                    SHOW["all"] = not SHOW["all"]
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     focus(chosen[0], board)
