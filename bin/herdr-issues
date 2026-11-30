@@ -885,7 +885,9 @@ def fetch_board(me):
 # The first list line on screen, kept between frames.
 VIEW = {"top": 0}
 # a switches the list between today's rows and every row.
-SHOW = {"all": False}
+SHOW = {"all": os.environ.get("HERDR_ISSUES_ALL") == "1"}
+# Set when this file changes under a running board: it starts again on the new code.
+RELOAD = {"now": False}
 
 
 def draw(data, size, chosen, armed=False):
@@ -1088,6 +1090,7 @@ def live():
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
+        source, born = sys.argv[2], os.stat(sys.argv[2]).st_mtime
         while True:
             if fresh.is_set():
                 fresh.clear()
@@ -1098,6 +1101,12 @@ def live():
                 dirty = False
             ready, _, _ = select.select([fd], [], [], 0.1)
             if not ready:
+                try:
+                    if os.stat(source).st_mtime != born:
+                        RELOAD["now"] = True
+                        return 0
+                except OSError:
+                    pass
                 continue
             data = os.read(fd, 1024)
             if not data:
@@ -1270,8 +1279,12 @@ def reorder():
     return 0
 
 
-sys.exit(once() if sys.argv[1] == "once" else jump(sys.argv[2]) if sys.argv[1] == "jump"
-         else reorder() if sys.argv[1] == "order" else live())
+code = (once() if sys.argv[1] == "once" else jump(sys.argv[2]) if sys.argv[1] == "jump"
+        else reorder() if sys.argv[1] == "order" else live())
+if RELOAD["now"]:
+    os.environ["HERDR_ISSUES_ALL"] = "1" if SHOW["all"] else "0"
+    os.execv(sys.argv[2], [sys.argv[2]])
+sys.exit(code)
 PY
 
 # Through -c, not stdin: the live board reads keys and clicks from stdin.
