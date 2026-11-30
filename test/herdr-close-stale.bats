@@ -84,8 +84,8 @@ log_at() {
 
 @test "ちょうど N 日前は閉じない" {
   state "$(ws wEdge 🤖edge false 1),$(ws wOver 🤖over false 1)" "$(ag wEdge idle s-edge),$(ag wOver idle s-over)"
-  log_at acct1 s-edge $((14 * DAY))
-  log_at acct1 s-over $((14 * DAY + 1))
+  log_at acct1 s-edge $((7 * DAY))
+  log_at acct1 s-over $((7 * DAY + 1))
   run "$CMD"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/calls")" = "workspace close wOver" ]
