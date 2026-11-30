@@ -224,6 +224,8 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   said s2 60
   said s3 60
   printf 'w1:t3' > "$HERDR_SPACES_CURSOR"
+  # The view has not moved since the cursor was set.
+  printf 'w1:t1' > "$(dirname "$HERDR_SPACES_CURSOR")/home"
   panel_run
   printf '%s' "$output" | grep -qF $'\e[1;7m ○ three'
 }
@@ -236,4 +238,50 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   [ "$status" -eq 0 ]
   [ "$(cat "$HERDR_SPACES_CURSOR")" = "w1:t9" ]
   [ ! -e "$TEST_TMPDIR/calls" ]
+}
+
+@test "herdr-spaces-step: 一覧の並びと今のタブのファイルだけでカーソルを動かし、端で回る" {
+  export HERDR_SPACES_DIR="$TEST_TMPDIR/d"
+  mkdir -p "$HERDR_SPACES_DIR"
+  printf 'w1:t1\nw1:t2\nw2:t1\n' > "$HERDR_SPACES_DIR/ids"
+  printf 'w1:t2' > "$HERDR_SPACES_DIR/home"
+  run "$REPO_DIR/bin/herdr-spaces-step" next
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HERDR_SPACES_DIR/cursor")" = "w2:t1" ]
+  run "$REPO_DIR/bin/herdr-spaces-step" next
+  [ "$(cat "$HERDR_SPACES_DIR/cursor")" = "w1:t1" ]
+  run "$REPO_DIR/bin/herdr-spaces-step" prev
+  [ "$(cat "$HERDR_SPACES_DIR/cursor")" = "w2:t1" ]
+  [ ! -e "$TEST_TMPDIR/calls" ]
+  [ "$(ls "$HERDR_SPACES_DIR" | grep -c 'cursor\.')" -eq 0 ]
+}
+
+@test "herdr-spaces-step: 並びが古ければ herdr-spaces に任せ、引数違いは 2" {
+  export HERDR_SPACES_DIR="$TEST_TMPDIR/d" HERDR_SPACES_CURSOR="$TEST_TMPDIR/d/cursor"
+  mkdir -p "$HERDR_SPACES_DIR"
+  printf 'w9:t9\n' > "$HERDR_SPACES_DIR/ids"
+  touch -t 202001010000 "$HERDR_SPACES_DIR/ids"
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
+  said s1 60
+  said s2 60
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t1 run "$REPO_DIR/bin/herdr-spaces-step" next
+  [ "$(cat "$HERDR_SPACES_DIR/cursor")" = "w1:t2" ]
+  run "$REPO_DIR/bin/herdr-spaces-step" sideways
+  [ "$status" -eq 2 ]
+}
+
+@test "panel: 見ているタブがほかの手段で変わったら古いカーソルを捨て、今のタブを home に書く" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
+  said s1 60
+  said s2 60
+  printf 'w1:t2' > "$HERDR_SPACES_CURSOR"
+  printf 'w1:t2' > "$(dirname "$HERDR_SPACES_CURSOR")/home"
+  panel_run
+  printf '%s' "$output" | grep -qF $'\e[1;7m ○ one'
+  [ "$(cat "$(dirname "$HERDR_SPACES_CURSOR")/home")" = "w1:t1" ]
+  [ ! -s "$HERDR_SPACES_CURSOR" ]
 }

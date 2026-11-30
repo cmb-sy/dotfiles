@@ -372,8 +372,29 @@ def write_cursor(tab):
 # The tab ids in the order the list panes show them, written by the panes so a
 # key moves the cursor through exactly what is on screen without asking herdr.
 IDS_FILE = os.path.join(os.path.dirname(CURSOR_FILE), "ids")
+# The tab in view, written by its list pane: where the cursor starts.
+HOME_FILE = os.path.join(os.path.dirname(CURSOR_FILE), "home")
 # Older than this, the panes are gone and the key builds the list itself.
 IDS_FRESH = 10
+
+
+def read_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write_file(path, body):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = "%s.%d" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def write_ids(ids):
@@ -462,6 +483,11 @@ def panel(pid):
                 except HerdrError:
                     found, focused = [], ""
                 write_ids([t[0] for _, _, group in found for t in group])
+                # The pane in view says where the cursor starts; when the view
+                # moved to another tab by other means, an old cursor is dropped.
+                if home and home == focused and read_file(HOME_FILE) != home:
+                    write_file(HOME_FILE, home)
+                    write_cursor("")
                 due = time.time() + REFRESH
             ids = [t[0] for _, _, group in found for t in group]
             # The shared cursor if Cmd+Opt+Up/Down set it, else this pane's tab.
@@ -472,15 +498,17 @@ def panel(pid):
             tabs = [tab for _, _, group in found for tab in group]
             chosen = min(chosen, max(len(tabs) - 1, 0))
             size = os.get_terminal_size()
-            tick += 1
+            # The spinner turns ten frames a second, however often the loop runs.
+            tick = int(time.time() * 10)
             body, hits = rows(found, chosen, size.columns - 4, tick)
             frame = edged(body, size.columns, size.lines)
             if (frame, size) != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
                 sys.stdout.flush()
                 last = (frame, size)
-            # Fast enough for the spinner; the list itself is read every REFRESH.
-            if not select.select([fd], [], [], 0.1)[0]:
+            # Fast enough for a key moving the cursor; the list itself is read
+            # every REFRESH.
+            if not select.select([fd], [], [], 0.03)[0]:
                 continue
             data = os.read(fd, 256)
             if not data:

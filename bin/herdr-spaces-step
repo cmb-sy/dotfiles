@@ -1,0 +1,38 @@
+#!/bin/sh
+# Move the left list's cursor one tab down or up (Cmd+Opt+Down/Up, run by
+# Karabiner so no herdr command has to start first).
+#
+#   herdr-spaces-step next | prev
+#
+# Works on files the list panes keep in $HERDR_SPACES_DIR (default
+# ~/.cache/herdr-spaces): "ids" (the tabs in the order shown), "home" (the tab
+# in view) and "cursor". Without a fresh "ids" (no list pane open) it hands
+# over to herdr-spaces, which asks herdr.
+
+dir="${HERDR_SPACES_DIR:-$HOME/.cache/herdr-spaces}"
+case "$1" in
+  next) by=1 ;;
+  prev) by=-1 ;;
+  *) echo "usage: herdr-spaces-step next | prev" >&2; exit 2 ;;
+esac
+
+# The panes rewrite "ids" every 2 s; older than 10 s means none is open.
+now=$(date +%s)
+mtime=$(stat -f %m "$dir/ids" 2>/dev/null || echo 0)
+if [ ! -s "$dir/ids" ] || [ $((now - mtime)) -gt 10 ]; then
+  exec "$(dirname "$0")/herdr-spaces" "$1"
+fi
+
+cur=$(cat "$dir/cursor" 2>/dev/null)
+home=$(cat "$dir/home" 2>/dev/null)
+tmp="$dir/cursor.$$"
+awk -v cur="$cur" -v home="$home" -v by="$by" '
+  { ids[NR] = $0; if ($0 == cur) c = NR; if ($0 == home) h = NR }
+  END {
+    n = NR
+    if (n == 0) exit 1
+    i = c ? c : h
+    if (!i) { print ids[1]; exit }
+    print ids[(i - 1 + by + n) % n + 1]
+  }' "$dir/ids" > "$tmp" && mv -f "$tmp" "$dir/cursor"
+rm -f "$tmp"
