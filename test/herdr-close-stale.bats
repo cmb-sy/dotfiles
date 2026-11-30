@@ -15,6 +15,7 @@ setup() {
 case "\$1 \$2" in
   "workspace list") printf '%s' "\${FAKE_WS:-}"; exit "\${FAKE_WS_EXIT:-0}" ;;
   "agent list") printf '%s' "\${FAKE_AGENTS:-}"; exit "\${FAKE_AGENTS_EXIT:-0}" ;;
+  "tab list") printf '%s' "\${FAKE_TABS:-\$NO_TABS}"; exit 0 ;;
 esac
 printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"
 if [ "\$1 \$2" = "workspace close" ] && [ "\$3" = "\${FAKE_CLOSE_FAIL:-}" ]; then
@@ -23,6 +24,7 @@ if [ "\$1 \$2" = "workspace close" ] && [ "\$3" = "\${FAKE_CLOSE_FAIL:-}" ]; the
 fi
 EOF
   chmod +x "$TEST_TMPDIR/herdr"
+  export NO_TABS='{"result":{"tabs":[]}}'
   export HERDR_BIN="$TEST_TMPDIR/herdr"
   export HERDR_CLOSE_STALE_ROOTS="$TEST_TMPDIR/acct1:$TEST_TMPDIR/acct2"
   export HERDR_CLOSE_STALE_NOW="$NOW"
@@ -306,4 +308,16 @@ log_at() {
   run "$CMD"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/calls")" = "workspace close wA" ]
+}
+
+@test "残したワークスペースの中でも、古いタブは閉じる" {
+  state "$(ws wMix mix false 2)" \
+    '{"pane_id":"wMix:p1","tab_id":"wMix:t1","workspace_id":"wMix","agent_status":"idle","agent_session":{"value":"s-old"}},{"pane_id":"wMix:p2","tab_id":"wMix:t2","workspace_id":"wMix","agent_status":"idle","agent_session":{"value":"s-new"}}'
+  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"wMix:t1","workspace_id":"wMix","label":"old","focused":false,"pane_count":1},{"tab_id":"wMix:t2","workspace_id":"wMix","label":"new","focused":false,"pane_count":1},{"tab_id":"wMix:t3","workspace_id":"wMix","label":"focus","focused":true,"pane_count":1}]}}'
+  log_at acct1 s-old $((30 * DAY))
+  log_at acct1 s-new $DAY
+  run "$CMD"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "tab close wMix:t1" ]
+  [ "$output" = "$(printf 'closed old 2026-01-30\nclosed 1')" ]
 }

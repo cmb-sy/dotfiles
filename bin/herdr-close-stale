@@ -1,5 +1,6 @@
 #!/bin/bash
-# Close herdr workspaces whose Claude sessions have been quiet for N days.
+# Close herdr workspaces, and tabs in the workspaces kept, whose Claude
+# sessions have been quiet for N days.
 #
 #   herdr-close-stale [--dry-run] [--days N]
 #
@@ -7,7 +8,7 @@
 # activity: in each transcript, <root>/projects/*/<session>.jsonl, the last
 # line that carries a "timestamp". Not mtime: restoring a session appends
 # lines without one. Exactly N days is not stale. Kept: the focused workspace,
-# any with an agent that is not idle, with a pane that has no Claude session
+# any with an agent (the same rules hold for a tab, and a focused tab is kept) that is not idle, with a pane that has no Claude session
 # (a shell), or with a session whose transcript is missing or has no readable
 # timestamp. A closed session comes back with `claude --resume`.
 #
@@ -50,7 +51,8 @@ if ! command -v "$herdr" >/dev/null 2>&1; then
   exit 0
 fi
 if ! workspaces="$("$herdr" workspace list 2>/dev/null)" ||
-  ! agents="$("$herdr" agent list 2>/dev/null)"; then
+  ! agents="$("$herdr" agent list 2>/dev/null)" ||
+  ! tabs="$("$herdr" tab list 2>/dev/null)"; then
   echo "herdr-close-stale: cannot read herdr state" >&2
   exit 0
 fi
@@ -58,13 +60,13 @@ fi
 roots="${HERDR_CLOSE_STALE_ROOTS:-$HOME/.claude-private:$HOME/.claude-work}"
 now="${HERDR_CLOSE_STALE_NOW:-$(date +%s)}"
 
-# One line per stale workspace: id<TAB>label<TAB>date of its latest activity.
+# One line per stale workspace or tab: kind<TAB>id<TAB>label<TAB>date of its latest activity.
 # Python exits non-zero, saying why, when herdr's output cannot be read.
-if ! stale="$(python3 -I - "$workspaces" "$agents" "$roots" "$days" "$now" <<'PY'
+if ! stale="$(python3 -I - "$workspaces" "$agents" "$tabs" "$roots" "$days" "$now" <<'PY'
 import json, os, sys, time
 from datetime import datetime, timezone
 
-ws_raw, ag_raw, roots, days, now = sys.argv[1:]
+ws_raw, ag_raw, tab_raw, roots, days, now = sys.argv[1:]
 
 
 def entries(raw, key):
@@ -77,6 +79,7 @@ def entries(raw, key):
 try:
     workspaces = entries(ws_raw, "workspaces")
     agents = entries(ag_raw, "agents")
+    tabs = entries(tab_raw, "tabs")
 except (ValueError, KeyError, TypeError):
     sys.exit("herdr-close-stale: unexpected herdr output")
 
@@ -157,38 +160,57 @@ def control(c):
 
 
 cutoff = int(now) - int(days) * 86400
+
+
+def stale(group, key, value):
+    # The latest activity of a stale group, or None when it is kept.
+    if not isinstance(value, str) or not value or any(control(c) for c in value):
+        return None
+    if group.get("focused"):
+        return None
+    members = [a for a in agents if a.get(key) == value]
+    if any(a.get("agent_status") != "idle" for a in members):
+        return None
+    sids = [session(a) for a in members]
+    panes = group.get("pane_count")
+    if not sids or None in sids or not isinstance(panes, int) or panes > len(sids):
+        return None
+    if any(s not in active for s in sids):
+        return None
+    latest = max(active[s] for s in sids)
+    return latest if latest < cutoff else None
+
+
+def show(kind, gid, group, latest):
+    label = "".join(" " if control(c) else c for c in str(group.get("label") or gid))
+    print("%s\t%s\t%s\t%s" % (kind, gid, label, time.strftime("%Y-%m-%d", time.localtime(latest))))
+
+
+closed = set()
 for w in workspaces:
     wid = w.get("workspace_id")
-    # A control character would split the line the bash loop reads.
-    if not isinstance(wid, str) or not wid or any(control(c) for c in wid):
+    latest = stale(w, "workspace_id", wid)
+    if latest is not None:
+        closed.add(wid)
+        show("workspace", wid, w, latest)
+for tab in tabs:
+    if tab.get("workspace_id") in closed:
         continue
-    if w.get("focused"):
-        continue
-    members = [a for a in agents if a.get("workspace_id") == wid]
-    if any(a.get("agent_status") != "idle" for a in members):
-        continue
-    sids = [session(a) for a in members]
-    panes = w.get("pane_count")
-    if not sids or None in sids or not isinstance(panes, int) or panes > len(sids):
-        continue
-    if any(s not in active for s in sids):
-        continue
-    latest = max(active[s] for s in sids)
-    if latest >= cutoff:
-        continue
-    label = "".join(" " if control(c) else c for c in str(w.get("label") or wid))
-    print("%s\t%s\t%s" % (wid, label, time.strftime("%Y-%m-%d", time.localtime(latest))))
+    tid = tab.get("tab_id")
+    latest = stale(tab, "tab_id", tid)
+    if latest is not None:
+        show("tab", tid, tab, latest)
 PY
 )"; then
   exit 0
 fi
 
 count=0
-while IFS=$'\t' read -r id label day; do
+while IFS=$'\t' read -r kind id label day; do
   [ -n "$id" ] || continue
   if [ "$dry_run" -eq 1 ]; then
     echo "would close $label $day"
-  elif "$herdr" workspace close "$id" </dev/null >/dev/null; then
+  elif "$herdr" "$kind" close "$id" </dev/null >/dev/null; then
     echo "closed $label $day"
   else
     echo "failed $label" >&2
