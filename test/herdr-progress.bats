@@ -92,35 +92,14 @@ sys.stdout.write(out.decode())' "$CMD"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | sed 's/^│ //')"
 }
 
-@test "panel: 上に今の依頼とチェック、流れのまとめがまだなら下に直近の依頼を結論と commit つきで出す" {
-  user "最初の依頼" "2026-01-15T01:00:00Z"
-  assistant $'## 【完了】\n一つ目を終えた\n\ncommit して push 済み（abc1234）\n```\nexample deadbee push\n```'
-  user "<command-name>/x</command-name>" "2026-01-15T01:30:00Z"
-  user "二つ目の依頼" "2026-01-15T02:00:00Z"
-  assistant $'## 【要判断】\n決めてほしい\n\n- [x] 調べる\n- [ ] 直す\n- [ ] 試す'
-  panel_run
-  printf '%s\n' "$plain" | grep -qxF "二つ目の依頼"
-  [ "$(printf '%s\n' "$plain" | grep -E '^ (☑|☐) ' | tr '\n' '|')" = " ☑ 調べる| ☐ 直す| ☐ 試す|" ]
-  printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2} 最初の依頼$'
-  printf '%s\n' "$plain" | grep -qE '^  → 一つ目を終えた +abc1234$'
-  # Commands are not requests; ids inside code blocks are not commits.
-  [ "$(printf '%s\n' "$plain" | grep -c -e 'command-name' -e deadbee)" -eq 0 ]
-}
 
-@test "panel: 作業中は最初の未完了の項目に回る印を付ける" {
-  user "依頼" "2026-01-15T01:00:00Z"
-  assistant $'- [x] 一\n- [ ] 二\n- [ ] 三'
-  FAKE_STATE=working panel_run
-  printf '%s' "$output" | grep -qE $'\e\\[33m☐ 二 [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]'
-  [ "$(printf '%s\n' "$plain" | grep -cE '三 [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]')" -eq 0 ]
-}
 
 @test "panel: ツールの結果や中断は依頼として数えない" {
   user "本当の依頼" "2026-01-15T01:00:00Z"
   python3 -c 'import json;print(json.dumps({"type":"user","timestamp":"2026-01-15T01:01:00Z","message":{"role":"user","content":[{"type":"tool_result","content":"x"}]}}))' >> "$LOG"
   user "[Request interrupted by user]" "2026-01-15T01:02:00Z"
   panel_run
-  printf '%s\n' "$plain" | grep -qxF "本当の依頼"
+  printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2} 本当の依頼$'
   [ "$(printf '%s\n' "$plain" | grep -c -e interrupted -e tool_result)" -eq 0 ]
 }
 
@@ -129,18 +108,18 @@ sys.stdout.write(out.decode())' "$CMD"
   python3 -c 'import json;print(json.dumps({"type":"attachment","timestamp":"2026-01-15T01:05:00Z","attachment":{"type":"queued_command","prompt":"途中で追加","origin":{"kind":"human"}}},ensure_ascii=False))' >> "$LOG"
   python3 -c 'import json;print(json.dumps({"type":"attachment","timestamp":"2026-01-15T01:06:00Z","attachment":{"type":"queued_command","prompt":"機械から","origin":{"kind":"task"}}},ensure_ascii=False))' >> "$LOG"
   panel_run
-  printf '%s\n' "$plain" | grep -qxF "途中で追加"
+  printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2} 途中で追加$'
   [ "$(printf '%s\n' "$plain" | grep -c '機械から')" -eq 0 ]
 }
 
-@test "panel: 依頼が 2 件になると裏で claude に流れをまとめさせ、まとまりと状態の印を出す" {
+@test "panel: 依頼が 2 件になると裏で claude にまとめさせ、上に目標、下に流れのまとまりと状態の印を出す" {
   export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow"
   export HERDR_PROGRESS_CLAUDE="$TEST_TMPDIR/claude"
   cat > "$HERDR_PROGRESS_CLAUDE" <<'SH'
 #!/bin/bash
 cat > "$(dirname "$0")/prompt.txt"
 printf '%s\n' "$*" > "$(dirname "$0")/args.txt"
-echo 'まとめました: [{"title":"一覧を直す","detail":"回り込みを入れた","state":"done"},{"title":"左の一覧","detail":"廃止した","state":"dropped"},{"title":"右の流れ","detail":"作業中","state":"now"}]'
+echo 'まとめました: {"goal":"herdr のカスタマイズで作業効率を上げる","phases":[{"title":"一覧を直す","detail":"回り込みを入れた","state":"done"},{"title":"左の一覧","detail":"廃止した","state":"dropped"},{"title":"右の流れ","detail":"作業中","state":"now"}]}'
 SH
   chmod +x "$HERDR_PROGRESS_CLAUDE"
   user "一覧を直して" "2026-01-15T01:00:00Z"
@@ -153,7 +132,8 @@ if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 36, 0, 0))
     os.execv(sys.argv[1], [sys.argv[1], "panel", "w1:p2"])
 out, end = b"", time.time() + 10
-while time.time() < end and "左の一覧".encode() not in out.split("流れ".encode())[-1]:
+# The summary is in once a dropped mark shows.
+while time.time() < end and "✗".encode() not in out:
     if select.select([fd], [], [], 0.1)[0]:
         out += os.read(fd, 65536)
 os.write(fd, b"q")
@@ -165,6 +145,10 @@ while not os.waitpid(pid, os.WNOHANG)[0] and time.time() < end:
         pass
 sys.stdout.write(out.decode())' "$CMD"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | sed 's/^│ //')"
+  # The goal on top, then the flow.
+  printf '%s\n' "$plain" | grep -qxF "このセッションの目標"
+  # The goal may wrap in the narrow pane.
+  printf '%s' "$plain" | tr -d '\n' | grep -qF "herdr のカスタマイズで作業効率を上げる"
   printf '%s\n' "$plain" | grep -qE '^1 一覧を直す +✓$'
   printf '%s\n' "$plain" | grep -qE '^2 左の一覧 +✗$'
   printf '%s\n' "$plain" | grep -qxF '  廃止した'
@@ -192,4 +176,15 @@ sys.stdout.write(out.decode())' "$CMD"
   HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" toggle
   # 140 columns: the Claude pane keeps 1 - 56/140 of it.
   grep -qxF "pane split w1:p2 --direction right --ratio 0.6000 --no-focus" "$TEST_TMPDIR/calls"
+}
+
+@test "panel: まとめができるまでは目標の代わりにその旨を出し、直近の依頼を結論と commit つきで並べる" {
+  user "最初の依頼" "2026-01-15T01:00:00Z"
+  assistant $'## 【完了】\n一つ目を終えた\n\ncommit して push 済み（abc1234）\n```\nexample deadbee push\n```'
+  user "<command-name>/x</command-name>" "2026-01-15T01:30:00Z"
+  panel_run
+  printf '%s\n' "$plain" | grep -qxF "（依頼が 2 件になるとまとめる）"
+  printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2} 最初の依頼$'
+  printf '%s\n' "$plain" | grep -qE '^  → 一つ目を終えた +abc1234$'
+  [ "$(printf '%s\n' "$plain" | grep -c -e 'command-name' -e deadbee -e いまの依頼)" -eq 0 ]
 }
