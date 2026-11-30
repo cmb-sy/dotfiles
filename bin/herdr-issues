@@ -746,7 +746,7 @@ def draw(data, size, chosen, armed=False):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・q で終了" \
+    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・Cmd+Ctrl+L で並べ替え・q で終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
