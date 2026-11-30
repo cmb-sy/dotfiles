@@ -179,7 +179,7 @@ print(json.dumps(line, ensure_ascii=False))' "$2" "$(iso $((NOW - DAY)))" "${3:-
 # reads "|<issue>|<time>|<summary>".
 # The agent state and the tag (【作業中】…) are left out; their own tests read them with states.
 cells() {
-  printf '%s\n' "$output" | sed -E 's/  +/|/g; s/\|(working|blocked|waiting|done|idle)\|/|/' \
+  printf '%s\n' "$output" | sed -E 's/  +/|/g' \
     | sed -E 's/\|【(作業中|あなた待ち|相手待ち|優先待ち|未着手|済み|指示待ち)】[^|]*//'
 }
 states() { printf '%s\n' "$output" | sed -E 's/  +/|/g'; }
@@ -380,8 +380,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "  #2413  🟢  idle  1分前  【指示待ち】"
-  printf '%s\n' "$output" | grep -qxF "  #2410      idle  2分前  【指示待ち】"
+  printf '%s\n' "$output" | grep -qxF "  #2413  🟢  【指示待ち】  1分前"
+  printf '%s\n' "$output" | grep -qxF "  #2410      【指示待ち】  2分前"
 }
 
 @test "登録した順にリポジトリを固定し、登録の無いものは下に新しい順で出す" {
@@ -398,12 +398,12 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "lib app new2 new1 " ]
 }
 
-@test "どのタブにも印が無ければ状態の列を詰める" {
+@test "どのタブにも印が無ければ印の列を詰める" {
   state "$(ws w1 🟢app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "  alpha  idle  1分前  【指示待ち】"
+  printf '%s\n' "$output" | grep -qxF "  alpha  【指示待ち】  1分前"
 }
 
 @test "🟢 以外の印はタブ名の先頭にあっても出さない" {
@@ -422,7 +422,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   cells | grep -qxF "|alpha|1分前"
 }
 
-@test "印の列には herdr の状態や返答の札を出さず、herdr の状態は専用の列に出す" {
+@test "印の列には herdr の状態や返答の札を出さず、herdr の状態はどの列にも出さない" {
   repo ra o/a
   printf 'dots title\n' > "$HERDR_ISSUES_SUMMARY"
   state "$(ws w1 🤖dots)" "$(tab w1:t1 '#21 決めてほしい'),$(tab w1:t2 '#22 落ちた'),$(tab w1:t3 gamma)" \
@@ -434,14 +434,15 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#21|working|1分前|【作業中】|決めてほしい — o/a の題 21"
-  states | grep -qxF "|#22|blocked|2分前|【指示待ち】|落ちた — o/a の題 22"
-  states | grep -qxF "|gamma|done|3分前|【指示待ち】"
+  states | grep -qxF "|#21|【作業中】|1分前|決めてほしい — o/a の題 21"
+  states | grep -qxF "|#22|【指示待ち】|2分前|落ちた — o/a の題 22"
+  states | grep -qxF "|gamma|【指示待ち】|3分前"
   # The tag column has its own words (【作業中】); the other columns have none of these.
   [ "$(cells | grep -cE 'あなたの番|要対応|作業中|完了|回答済み|待機|片付け候補|未読|▶|●|✓')" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -cE 'working|blocked|done|idle')" -eq 0 ]
 }
 
-@test "同じ issue のタブは最も忙しい状態を出し、知らない状態もそのまま出す" {
+@test "同じ issue のタブは 1 件にまとめて【作業中】を優先し、知らない herdr の状態も出さない" {
   repo ra o/a
   state "$(ws w1 app)" "$(tab w1:t1 '#5 a'),$(tab w1:t2 '#5 b'),$(tab w1:t3 other)" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 sleeping s3)"
@@ -450,18 +451,18 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -q "^|#5 (2タブ)|working|"
-  states | grep -q "^|other|sleeping|"
+  states | grep -q "^|#5 (2タブ)|【作業中】|"
+  states | grep -q "^|other|【指示待ち】|"
+  [ "$(printf '%s\n' "$output" | grep -cE 'working|idle|sleeping')" -eq 0 ]
 }
 
-@test "端末では今日の時刻を緑にし、working を緑・idle を灰色にする" {
+@test "端末では今日の時刻を緑にし、herdr の状態は出さない" {
   state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 🟢beta)" "$(ag w1:t1 working s1),$(ag w1:t2 idle s2)"
   log_at s1 60
   log_at s2 $((3 * DAY))
   run tty_once
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | grep -qF $'\e[1;32mworking'
-  printf '%s' "$output" | grep -qF $'\e[90midle'
+  [ "$(printf '%s' "$output" | grep -cE 'working|idle')" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[1;32m1分前'
   printf '%s' "$output" | grep -qF $'\e[1m3日前'
 }
@@ -475,9 +476,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#12|idle|1分前|【指示待ち】|ログイン修正 — o/a の題 12"
+  states | grep -qxF "|#12|【指示待ち】|1分前|ログイン修正 — o/a の題 12"
   # One working agent among the row's tabs is enough.
-  states | grep -qxF "|#13 (2タブ)|working|2分前|【作業中】|画面調整 — o/a の題 13"
+  states | grep -qxF "|#13 (2タブ)|【作業中】|2分前|画面調整 — o/a の題 13"
 }
 
 @test "端末では札に色を付け、【作業中】は緑の太字・【指示待ち】は灰色にする" {
@@ -486,8 +487,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run tty_once
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[90m【指示待ち】\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】'
+  printf '%s' "$output" | grep -qF $'\e[90m【指示待ち】'
 }
 
 @test "idle のペインの入力欄に未送信の文字があれば【あなた待ち】と、その文字を 30 桁まで赤で出す" {
@@ -500,11 +501,12 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#12|idle|1分前|【あなた待ち】「PR を見てから直して」|ログイン修正 — o/a の題 12"
-  states | grep -qxF "|#13|idle|2分前|【あなた待ち】「とても長い依頼文がここに入っ…」|画面調整 — o/a の題 13"
+  states | grep -qxF "|#12|【あなた待ち】|1分前|「PR を見てから直して」|ログイン修正 — o/a の題 12"
+  states | grep -qxF "|#13|【あなた待ち】|2分前|「とても長い依頼文がここに入っ…」|画面調整 — o/a の題 13"
   run tty_once
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | grep -qF $'\e[1;31m【あなた待ち】「PR を見てから直して」\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[1;31m【あなた待ち】'
+  printf '%s' "$output" | grep -qF $'\e[1;31m「PR を見てから直して」\e[0m'
 }
 
 @test "入力欄が空か空白だけなら【あなた待ち】にしない" {
@@ -515,8 +517,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
-  states | grep -qxF "|beta|idle|2分前|【指示待ち】"
+  states | grep -qxF "|alpha|【指示待ち】|1分前"
+  states | grep -qxF "|beta|【指示待ち】|2分前"
 }
 
 @test "入力欄の薄い字は Claude の候補なので入力に数えず、色が付いただけの字は数える" {
@@ -531,9 +533,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
-  states | grep -qxF "|beta|idle|2分前|【あなた待ち】「書きかけ」"
-  states | grep -qxF "|gamma|idle|3分前|【あなた待ち】「色付きの入力」"
+  states | grep -qxF "|alpha|【指示待ち】|1分前"
+  states | grep -qxF "|beta|【あなた待ち】|2分前|「書きかけ」"
+  states | grep -qxF "|gamma|【あなた待ち】|3分前|「色付きの入力」"
 }
 
 @test "罫線の直下に無い ❯ の行は入力欄と見ず、画面に残った過去の依頼を【あなた待ち】にしない" {
@@ -543,7 +545,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
+  states | grep -qxF "|alpha|【指示待ち】|1分前"
 }
 
 @test "ペインを読めなければ【あなた待ち】にせず、ほかの行はそのまま出す" {
@@ -555,8 +557,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run --separate-stderr "$CMD" --once
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
-  states | grep -qxF "|beta|idle|2分前|【あなた待ち】「送る前の文」"
+  states | grep -qxF "|alpha|【指示待ち】|1分前"
+  states | grep -qxF "|beta|【あなた待ち】|2分前|「送る前の文」"
 }
 
 @test "working のエージェントがいる行は、ほかのペインの入力欄に文字があっても【作業中】にする" {
@@ -568,7 +570,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#12 (2タブ)|working|1分前|【作業中】|前半 — o/a の題 12"
+  states | grep -qxF "|#12 (2タブ)|【作業中】|1分前|前半 — o/a の題 12"
 }
 
 @test "Resily/dxp の行は状態ファイルの札と中身を出し、札ごとに色を分ける" {
@@ -581,18 +583,21 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 3 4 5; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR #2543 のレビュー|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|idle|2分前|【優先待ち】#2214 が先|Resily/dxp の題 2215"
-  states | grep -qxF "|#2216|idle|3分前|【未着手】|Resily/dxp の題 2216"
-  states | grep -qxF "|#2217|idle|4分前|【済み】|Resily/dxp の題 2217"
-  states | grep -qxF "|#2218|idle|5分前|【作業中】画面の文言を直す|Resily/dxp の題 2218"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR #2543 のレビュー|Resily/dxp の題 2214"
+  states | grep -qxF "|#2215|【優先待ち】|2分前|#2214 が先|Resily/dxp の題 2215"
+  states | grep -qxF "|#2216|【未着手】|3分前|Resily/dxp の題 2216"
+  states | grep -qxF "|#2217|【済み】|4分前|Resily/dxp の題 2217"
+  states | grep -qxF "|#2218|【作業中】|5分前|画面の文言を直す|Resily/dxp の題 2218"
   run tty_once
   [ "$status" -eq 0 ]
-  printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】PR #2543 のレビュー\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[36m【優先待ち】#2214 が先\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[90m【未着手】\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[90m【済み】\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】画面の文言を直す\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】'
+  printf '%s' "$output" | grep -qF $'\e[33mPR #2543 のレビュー\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[36m【優先待ち】'
+  printf '%s' "$output" | grep -qF $'\e[36m#2214 が先\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m【未着手】'
+  printf '%s' "$output" | grep -qF $'\e[90m【済み】'
+  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】'
+  printf '%s' "$output" | grep -qF $'\e[1;32m画面の文言を直す\e[0m'
 }
 
 @test "状態ファイルは Resily/dxp の行だけに使い、【作業中】と【あなた待ち】のほうを先にする" {
@@ -608,10 +613,10 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|working|1分前|【作業中】|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|idle|2分前|【あなた待ち】「続きをお願い」|Resily/dxp の題 2215"
+  states | grep -qxF "|#2214|【作業中】|1分前|Resily/dxp の題 2214"
+  states | grep -qxF "|#2215|【あなた待ち】|2分前|「続きをお願い」|Resily/dxp の題 2215"
   # Another repository's #12 is not dxp's issue 12.
-  states | grep -qxF "|#12|idle|3分前|【指示待ち】|ログイン修正 — o/a の題 12"
+  states | grep -qxF "|#12|【指示待ち】|3分前|ログイン修正 — o/a の題 12"
 }
 
 @test "状態ファイルが 1 時間より古ければ、札の中身に（同期 n 時間前）を添える" {
@@ -623,16 +628,16 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   dxp_status $((NOW - 3600)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214"
   dxp_status $((NOW - 3601)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー（同期 1 時間前）|Resily/dxp の題 2214"
-  states | grep -qxF "|#2216|idle|2分前|【未着手】（同期 1 時間前）|Resily/dxp の題 2216"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー（同期 1 時間前）|Resily/dxp の題 2214"
+  states | grep -qxF "|#2216|【未着手】|2分前|（同期 1 時間前）|Resily/dxp の題 2216"
   dxp_status $((NOW - 3 * 3600 - 3599)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|idle|1分前|【相手待ち】PR のレビュー（同期 3 時間前）|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー（同期 3 時間前）|Resily/dxp の題 2214"
 }
 
 @test "状態ファイルが無い・読めない・壊れている・形が違えば、黙って【指示待ち】にする" {
@@ -655,19 +660,19 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "body=$body"
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
-    states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+    states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
   done
   rm -f "$HERDR_ISSUES_STATUS_FILE"
   run --separate-stderr "$CMD" --once
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
   # A directory where the file should be cannot be read.
   mkdir "$HERDR_ISSUES_STATUS_FILE"
   run --separate-stderr "$CMD" --once
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
 }
 
 @test "dxp の節は あなた待ち・作業中・相手待ち・優先待ち・未着手・指示待ち・済み の順に並べ、同じ札の中と節の位置は今までどおり" {
@@ -698,7 +703,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -q "^|#13|idle|3分前|【あなた待ち】"
+  states | grep -q "^|#13|【あなた待ち】|3分前|"
   [ "$(order '#1[0-9]')" = "#11 #12 #13 " ]
 }
 
@@ -713,8 +718,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   [ "$(printf '%s' "$output" | tr -d '\033\007')" = "$output" ]
   [ "$(printf '%s\n' "$output" | grep -cF "$(printf '\342\200\256')")" -eq 0 ]
-  printf '%s\n' "$output" | grep -qF "【相手待ち】赤"
-  printf '%s\n' "$output" | grep -qF "【あなた待ち】「打った"
+  states | grep -qF "|【相手待ち】|1分前|赤"
+  states | grep -qF "|【あなた待ち】|2分前|「打った"
 }
 
 @test "title モードは返答に見出しがあっても、タブ名の残りと issue タイトルを概要にする" {
@@ -781,7 +786,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   cells | grep -qxF "|#13|2分前|lib の結論"
 }
 
-@test "1 件を 1 行で書き、issue・印・最終対応・概要の列をそろえる" {
+@test "1 件を 1 行で書き、issue・印・札・最終対応・概要の列をそろえる" {
   repo ra o/a
   state "$(ws w1 🤖app)" "$(tab w1:t1 '🟢#12 ログイン修正'),$(tab w1:t2 '#130 画面調整')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra")"
@@ -790,8 +795,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' 'app' \
-    '  #12   🟢  idle     5分前   【指示待ち】  ログイン修正 — o/a の題 12' \
-    "$(printf '  #130%6sworking  10分前  【作業中】  画面調整 — o/a の題 130' '')")" ]
+    '  #12   🟢  【指示待ち】  5分前   ログイン修正 — o/a の題 12' \
+    "$(printf '  #130%6s【作業中】    10分前  画面調整 — o/a の題 130' '')")" ]
 }
 
 @test "リポジトリ名だけの見出しの下に並べ、リポジトリの間を空ける" {
@@ -802,8 +807,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' 'app' '  alpha  idle  1分前  【指示待ち】' '  beta   idle  2分前  【指示待ち】' '' \
-    'lib' '  gamma  idle  3分前  【指示待ち】')" ]
+  [ "$output" = "$(printf '%s\n' 'app' '  alpha  【指示待ち】  1分前' '  beta   【指示待ち】  2分前' '' \
+    'lib' '  gamma  【指示待ち】  3分前')" ]
 }
 
 @test "最新の見出しの結論が空なら、古い見出しの結論は使わない" {
@@ -838,7 +843,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' 'dots' '  alpha  idle  1分前  【指示待ち】')" ]
+  [ "$output" = "$(printf '%s\n' 'dots' '  alpha  【指示待ち】  1分前')" ]
 }
 
 @test "タブ名の絵文字は issue と概要の列に出さない" {
@@ -900,11 +905,11 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  # 【指示待ち】 and its gap take 14 of the columns.
-  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 125))…"
+  # The issue, 【指示待ち】, the time and their gaps take 28 of the columns.
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 131))…"
   run env COLUMNS=40 "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 5))…"
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 11))…"
 }
 
 @test "🟢 の行はいつでも出し、ほかは今日動いた行だけを出して残りを 放置 N 件 にまとめる" {
