@@ -24,7 +24,8 @@
 # it is in the user's set; nothing else decides it. The summary is the
 # conclusion of Claude's last reply heading ("## 【完了】 結論"), else the rest
 # of the label beside the issue's title. Rows and repositories go newest first;
-# rows quiet for over 14 days collapse into one count. Tabs without a Claude
+# rows the user marked 🟢 always show, and the rest show only if they moved
+# today; the others collapse into one count. Tabs without a Claude
 # agent and the board's own tab are left out.
 #
 # Overrides: HERDR_BIN, GH_BIN, HERDR_ISSUES_ROOTS (colon-separated dirs
@@ -82,7 +83,6 @@ CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "he
 MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "marks.tsv")
 DAY = 86400
-STALE_DAYS = 14
 CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
 RETRY_AFTER = 60
@@ -504,8 +504,10 @@ def build(t, me):
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
                          status=busiest(e["status"] for e in group)))
 
-    cutoff = t - STALE_DAYS * DAY
-    fresh = [r for r in rows if r["last"] is None or r["last"] >= cutoff]
+    # Rows the user marked 🟢 always show; the rest show only if they moved today.
+    today = datetime.fromtimestamp(t).date()
+    fresh = [r for r in rows if r["marker"].startswith(GREEN) or r["last"] is None
+             or datetime.fromtimestamp(r["last"]).date() == today]
     lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
     with ThreadPoolExecutor(max_workers=8) as pool:
         infos = dict(zip(lookups, pool.map(issue, lookups)))

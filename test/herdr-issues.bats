@@ -55,7 +55,7 @@ EOF
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
   # The user's markers (herdr-mark), never the real set. 🌲 has no meaning.
   export HERDR_MARKS_FILE="$TEST_TMPDIR/marks.tsv"
-  printf '%s\t%s\n' '📤' '返事待ち' '✅' '自分の分は完了・クローズ待ち' '🔥' '進行中' '🌲' '' > "$HERDR_MARKS_FILE"
+  printf '%s\t%s\n' '📤' '返事待ち' '✅' '自分の分は完了・クローズ待ち' '🔥' '進行中' '🟢' 'general' '🌲' '' > "$HERDR_MARKS_FILE"
   # Relative dates count calendar days in local time; pin the zone.
   export TZ=UTC
   # Run inside herdr, these would hide whichever tab ran the tests.
@@ -384,7 +384,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 }
 
 @test "端末では今日の時刻を緑にし、working を緑・idle を灰色にする" {
-  state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta)" "$(ag w1:t1 working s1),$(ag w1:t2 idle s2)"
+  state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 🟢beta)" "$(ag w1:t1 working s1),$(ag w1:t2 idle s2)"
   log_at s1 60
   log_at s2 $((3 * DAY))
   run python3 -c '
@@ -571,18 +571,18 @@ sys.stdout.write(out.decode())' "$CMD"
   cells | grep -qxF "|alpha|1分前|$(printf 'x%.0s' $(seq 1 17))…"
 }
 
-@test "14 日より前は最後の行で 放置 N 件 にまとめる" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma),$(tab w1:t4 delta)" \
+@test "🟢 の行はいつでも出し、ほかは今日動いた行だけを出して残りを 放置 N 件 にまとめる" {
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 🟢gamma),$(tab w1:t4 delta)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 blocked s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4)"
-  log_at s1 "$DAY"
-  log_at s2 $((14 * DAY + 1))
-  log_at s3 $((14 * DAY))
-  log_at s4 $((30 * DAY))
+  log_at s1 60
+  log_at s2 "$DAY"
+  log_at s3 $((30 * DAY))
+  log_at s4 $((14 * DAY))
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | head -n 1)" = "dots" ]
-  cells | grep -qxF "|alpha|昨日"
-  cells | grep -qxF "|gamma|14日前"
+  cells | grep -qxF "|alpha|1分前"
+  printf '%s\n' "$output" | grep -q 'gamma'
   [ "$(printf '%s\n' "$output" | grep -cE 'beta|delta')" -eq 0 ]
   [ "$(printf '%s\n' "$output" | tail -n 1)" = "放置 2 件" ]
 }
