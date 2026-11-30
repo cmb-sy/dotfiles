@@ -112,14 +112,14 @@ sys.stdout.write(out.decode())' "$CMD"
   [ "$(printf '%s\n' "$plain" | grep -c '機械から')" -eq 0 ]
 }
 
-@test "panel: 依頼が 2 件になると裏で claude にまとめさせ、上に目標、下に流れのまとまりと状態の印を出す" {
+@test "panel: 依頼が 2 件になると裏で claude に流れをまとめさせ、まとまりと状態の印だけを出す" {
   export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow"
   export HERDR_PROGRESS_CLAUDE="$TEST_TMPDIR/claude"
   cat > "$HERDR_PROGRESS_CLAUDE" <<'SH'
 #!/bin/bash
 cat > "$(dirname "$0")/prompt.txt"
 printf '%s\n' "$*" > "$(dirname "$0")/args.txt"
-echo 'まとめました: {"goal":"herdr のカスタマイズで作業効率を上げる","phases":[{"title":"一覧を直す","detail":"回り込みを入れた","state":"done"},{"title":"左の一覧","detail":"廃止した","state":"dropped"},{"title":"右の流れ","detail":"作業中","state":"now"}]}'
+echo 'まとめました: {"phases":[{"title":"一覧を直す","detail":"回り込みを入れた","state":"done"},{"title":"左の一覧","detail":"廃止した","state":"dropped"},{"title":"右の流れ","detail":"作業中","state":"now"}]}'
 SH
   chmod +x "$HERDR_PROGRESS_CLAUDE"
   user "一覧を直して" "2026-01-15T01:00:00Z"
@@ -145,10 +145,8 @@ while not os.waitpid(pid, os.WNOHANG)[0] and time.time() < end:
         pass
 sys.stdout.write(out.decode())' "$CMD"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r' | sed 's/^│ //')"
-  # The goal on top, then the flow.
-  printf '%s\n' "$plain" | grep -qxF "このセッションの目標"
-  # The goal may wrap in the narrow pane.
-  printf '%s' "$plain" | tr -d '\n' | grep -qF "herdr のカスタマイズで作業効率を上げる"
+  # The flow leads; no goal or current request above it.
+  [ "$(printf '%s\n' "$plain" | grep -c -e 目標 -e いまの依頼)" -eq 0 ]
   printf '%s\n' "$plain" | grep -qE '^1 一覧を直す +✓$'
   printf '%s\n' "$plain" | grep -qE '^2 左の一覧 +✗$'
   printf '%s\n' "$plain" | grep -qxF '  廃止した'
@@ -178,12 +176,12 @@ sys.stdout.write(out.decode())' "$CMD"
   grep -qxF "pane split w1:p2 --direction right --ratio 0.6000 --no-focus" "$TEST_TMPDIR/calls"
 }
 
-@test "panel: まとめができるまでは目標の代わりにその旨を出し、直近の依頼を結論と commit つきで並べる" {
+@test "panel: まとめができるまではその旨を出し、直近の依頼を結論と commit つきで並べる" {
   user "最初の依頼" "2026-01-15T01:00:00Z"
   assistant $'## 【完了】\n一つ目を終えた\n\ncommit して push 済み（abc1234）\n```\nexample deadbee push\n```'
   user "<command-name>/x</command-name>" "2026-01-15T01:30:00Z"
   panel_run
-  printf '%s\n' "$plain" | grep -qxF "（依頼が 2 件になるとまとめる）"
+  printf '%s\n' "$plain" | grep -qxF "  （依頼が 2 件になると要約する）"
   printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2} 最初の依頼$'
   printf '%s\n' "$plain" | grep -qE '^  → 一つ目を終えた +abc1234$'
   [ "$(printf '%s\n' "$plain" | grep -c -e 'command-name' -e deadbee -e いまの依頼)" -eq 0 ]

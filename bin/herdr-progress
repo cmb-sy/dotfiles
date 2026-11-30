@@ -11,9 +11,8 @@ on the right of the Claude pane.
   herdr-progress panel <pane>  show the session of the Claude agent in <pane>;
                                q closes it
 
-Top: the session's goal in one line. Below: its flow -- the requests grouped
-into a few pieces of work, each marked done, dropped, reverted or now. Both
-come from Claude (claude -p, no tools) in the background, run when the
+The flow of the session: its requests grouped into a few pieces of work,
+each marked done, dropped, reverted or now. The grouping comes from Claude (claude -p, no tools) in the background, run when the
 session has moved on (every 5 requests, or 10 minutes after a new one) and
 kept per session. The requests are read from the session transcript
 (<root>/projects/*/<session>.jsonl) as it grows; until the first summary the
@@ -321,13 +320,8 @@ PROMPT = """以下は、ある Claude Code の作業セッションで、利用�
 これを「何に取り組み、どうなったか」の流れとして、3〜10 個のまとまりに分けてください。
 続けて出た細かい依頼（見た目の手直し、言い直し、continue など）は、同じまとまりにまとめます。
 
-あわせて、このセッション全体が何を目指しているかを 1 行で書いてください
-（例: 「herdr のカスタマイズで作業効率を上げる」）。個々の依頼ではなく、
-それらをまとめた目的を書きます。
-
 出力は次の形の JSON だけにしてください。前置きや説明は書かないでください。
-{"goal": "このセッションが目指していること（日本語 30 文字以内）",
- "phases": [
+{"phases": [
    {"title": "取り組んだこと（日本語 14 文字以内）",
     "detail": "どうなったか（日本語 20 文字以内）",
     "state": "done | dropped | reverted | now のどれか"}
@@ -371,20 +365,19 @@ def flow_input(session):
 
 
 def parse_flow(out):
-    # (goal, phases) in Claude's answer, or None when it is not the asked shape.
+    # The phases in Claude's answer, or None when it is not the asked shape.
     start, end = out.find("{"), out.rfind("}")
     try:
         got = json.loads(out[start:end + 1]) if start >= 0 < end else None
     except ValueError:
         got = None
-    goal = clean(text(got.get("goal")))[:60] if isinstance(got, dict) else ""
     got = got.get("phases") if isinstance(got, dict) else None
     if not isinstance(got, list):
         return None
     phases = [{"title": clean(text(p.get("title")))[:30], "detail": clean(text(p.get("detail")))[:40],
                "state": text(p.get("state")) if text(p.get("state")) in STATES else "done"}
               for p in got if isinstance(p, dict) and text(p.get("title"))]
-    return (goal, phases) if phases else None
+    return phases or None
 
 
 class Flow:
@@ -397,8 +390,7 @@ class Flow:
         n = len(session.requests)
         if n < 2:
             return False
-        # A summary from before goals were asked for is redone at once.
-        if cached is None or "goal" not in cached:
+        if cached is None:
             return True
         grown = n - cached.get("count", 0)
         return grown >= FLOW_EVERY or (grown > 0 and time.time() - cached.get("at", 0) > FLOW_AFTER)
@@ -412,14 +404,13 @@ class Flow:
                     self.proc = None
                 return
             out = self.proc.stdout.read().decode("utf-8", "replace") if self.proc.stdout else ""
-            parsed = parse_flow(out)
-            if parsed and self.session is not None:
-                goal, phases = parsed
+            phases = parse_flow(out)
+            if phases and self.session is not None:
                 try:
                     os.makedirs(FLOW_DIR, exist_ok=True)
                     tmp = flow_path(self.session) + ".tmp"
                     with open(tmp, "w", encoding="utf-8") as f:
-                        json.dump({"count": self.count, "at": time.time(), "goal": goal, "phases": phases},
+                        json.dump({"count": self.count, "at": time.time(), "phases": phases},
                                   f, ensure_ascii=False)
                     os.replace(tmp, flow_path(self.session))
                 except OSError:
@@ -492,14 +483,7 @@ def body(session, room, working, tick, flow=None, busy=False):
     rows = []
     if not session or not session.requests:
         return ["\x1b[%smNo request yet\x1b[0m" % DIM]
-    # What the session is after, as Claude put it when it grouped the flow.
-    rows.append("\x1b[%smこのセッションの目標\x1b[0m" % DIM)
-    goal = text((flow or {}).get("goal"))
-    if goal:
-        rows += ["\x1b[%sm%s\x1b[0m" % (TITLE, l) for l in wrap(goal, room)]
-    else:
-        rows.append("\x1b[%sm%s\x1b[0m" % (DIM, "まとめ中…" if busy else "（依頼が 2 件になるとまとめる）"))
-    rows += ["", "\x1b[%sm── このセッションの流れ %s\x1b[0m" % (DIM, "─" * max(room - 24, 0))]
+    rows += ["\x1b[%sm── このセッションの流れ %s\x1b[0m" % (DIM, "─" * max(room - 24, 0))]
     if flow:
         for i, ph in enumerate(flow["phases"], 1):
             if ph["state"] == "now":
