@@ -52,6 +52,7 @@ EOF
   export HERDR_ISSUES_NOW="$NOW"
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
   export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
+  export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
   # The user's markers (herdr-mark), never the real set. 🌲 has no meaning.
   export HERDR_MARKS_FILE="$TEST_TMPDIR/marks.tsv"
@@ -356,6 +357,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 
 @test "印の列には herdr の状態や返答の札を出さず、herdr の状態は専用の列に出す" {
   repo ra o/a
+  printf 'dots title\n' > "$HERDR_ISSUES_SUMMARY"
   state "$(ws w1 🤖dots)" "$(tab w1:t1 '#21 決めてほしい'),$(tab w1:t2 '#22 落ちた'),$(tab w1:t3 gamma)" \
     "$(ag w1:t1 working s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 blocked s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 done s3)"
   reply s1 '## 【要判断】 [a] 決めてほしい'
@@ -412,8 +414,9 @@ sys.stdout.write(out.decode())' "$CMD"
   printf '%s' "$output" | grep -qF $'\e[1m3日前'
 }
 
-@test "返答に見出しがあっても概要はタブ名の残りと issue タイトルのままで、見出しの結論は出さない" {
+@test "title モードは返答に見出しがあっても、タブ名の残りと issue タイトルを概要にする" {
   repo ra o/a
+  printf 'app title\n' > "$HERDR_ISSUES_SUMMARY"
   state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
   reply s1 '## 【完了】 [ログイン] この結論は出ない'
   log_at s1 60
@@ -421,6 +424,58 @@ sys.stdout.write(out.decode())' "$CMD"
   [ "$status" -eq 0 ]
   cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
   [ "$(printf '%s\n' "$output" | grep -cF 'この結論は出ない')" -eq 0 ]
+}
+
+@test "last モード（既定）は見出しの結論の最初の一文を、30 桁までで概要にする" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
+  reply s2 '## 【回答】 ログイン画面の修正方針をユーザーに決めてもらう必要がある．残りは別'
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前|bin/login を直した"
+  cells | grep -qxF "|#13|2分前|ログイン画面の修正方針をユー…"
+  [ "$(printf '%s\n' "$output" | grep -cF 'テストも通した')" -eq 0 ]
+}
+
+@test "last モードで見出しが無ければ、タブ名の残りと issue タイトルに戻る" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '見出しの無い返答。'
+  log_at s1 60
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
+}
+
+@test "none モードは概要を空にする" {
+  repo ra o/a
+  printf 'app none\n' > "$HERDR_ISSUES_SUMMARY"
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 結論'
+  log_at s1 60
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前"
+  [ "$(printf '%s\n' "$output" | grep -cE '結論|ログイン修正|の題')" -eq 0 ]
+}
+
+@test "概要の設定は PJ ごとに効き、不正な行・モード・コメントは無視する" {
+  repo ra o/a
+  printf '%s\n' '# comment' '' 'app title' 'lib bogus' 'only-one-word' 'lib none extra' '#x none' > "$HERDR_ISSUES_SUMMARY"
+  state "$(ws w1 🤖app),$(ws w2 🤖lib)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w2:t1 '#13 画面調整')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w2:t1 idle s2 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 app の結論'
+  reply s2 '## 【完了】 lib の結論'
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
+  cells | grep -qxF "|#13|2分前|lib の結論"
 }
 
 @test "1 件を 1 行で書き、issue・印・最終対応・概要の列をそろえる" {
