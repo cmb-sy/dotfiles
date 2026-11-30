@@ -37,9 +37,9 @@
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
-# rows the user marked 🟢 always show, and the rest show only if they moved
-# today; the others collapse into one count. Tabs without a Claude
-# agent and the board's own tab are left out.
+# rows the user marked 🟢 and the rows of Resily/dxp always show, and the
+# rest show only if they moved today; the others collapse into one count.
+# Tabs without a Claude agent and the board's own tab are left out.
 #
 # Overrides: HERDR_BIN, GH_BIN, HERDR_ISSUES_ROOTS (colon-separated dirs
 # holding projects/), HERDR_ISSUES_NOW (epoch seconds), HERDR_ISSUES_CACHE
@@ -623,6 +623,8 @@ def build(t, me):
                 or mapped.get(names.get(wid) or "")
         # Tabs on the same issue of the same repository share a row.
         key = (repo or "workspace " + wid, number) if number else ("tab", tid)
+        # A dxp tab is one on a Resily/dxp issue, or any tab of a workspace mapped to it.
+        dxp = (repo or mapped.get(names.get(wid) or "")) == DXP_REPO
         groups.setdefault(key, []).append({
             "tab": tid,
             "label": plain(label),
@@ -635,6 +637,7 @@ def build(t, me):
             "status": busiest(a["status"] for a in staff),
             "number": number,
             "repo": repo,
+            "dxp": dxp,
             "agents": staff,
         })
 
@@ -647,9 +650,9 @@ def build(t, me):
                          status=busiest(e["status"] for e in group),
                          agents=[a for e in group for a in e["agents"]]))
 
-    # Rows the user marked 🟢 always show; the rest show only if they moved today.
+    # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
-    fresh = [r for r in rows if SHOW["all"] or r["marker"].startswith(GREEN) or r["last"] is None
+    fresh = [r for r in rows if SHOW["all"] or r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
     lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.

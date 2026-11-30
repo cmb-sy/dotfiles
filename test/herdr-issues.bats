@@ -710,6 +710,24 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(heads | tr '\n' ' ')" = "dxp lib " ]
 }
 
+@test "Resily/dxp のタブは今日動いていなくても出し、ほかの節は今日の行だけのまま" {
+  dxp_repo
+  state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2214),$(tab w1:t2 'dxp の調べもの'),$(tab w2:t1 alpha),$(tab w2:t2 beta)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w2:t1 idle s3),$(ag w2:t2 idle s4)"
+  log_at s1 $((3 * DAY))
+  log_at s2 $((5 * DAY))
+  log_at s3 60
+  log_at s4 $((2 * DAY))
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#2214|3日前|Resily/dxp の題 2214"
+  # A tab without an issue number in the dxp workspace is a dxp tab too.
+  cells | grep -qxF "|dxp の調べもの|5日前"
+  cells | grep -qxF "|alpha|1分前"
+  [ "$(printf '%s\n' "$output" | grep -c 'beta')" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | tail -n 1)" = "放置 1 件" ]
+}
+
 @test "dxp 以外の節は札で並べ替えず、新しい順のままにする" {
   repo ra o/a
   state "$(ws w1 🤖app)" "$(tab w1:t1 '#11 a'),$(tab w1:t2 '#12 b'),$(tab w1:t3 '#13 c')" \
