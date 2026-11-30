@@ -10,7 +10,9 @@
 # lines without one. Exactly N days is not stale. Kept: the focused workspace,
 # any with an agent (the same rules hold for a tab, and a focused tab is kept) that is not idle, with a pane that has no Claude session
 # (a shell), or with a session whose transcript is missing or has no readable
-# timestamp. A closed session comes back with `claude --resume`.
+# timestamp, or a tab whose label names an issue the sync marks 相手待ち
+# (HERDR_CLOSE_STALE_STATUS, default ~/.local/state/herdr/dxp-status.json),
+# and the workspace holding it. A closed session comes back with `claude --resume`.
 #
 # Overrides: HERDR_BIN, HERDR_CLOSE_STALE_ROOTS (colon-separated dirs holding
 # projects/), HERDR_CLOSE_STALE_NOW (epoch seconds).
@@ -57,16 +59,17 @@ if ! workspaces="$("$herdr" workspace list 2>/dev/null)" ||
   exit 0
 fi
 
+status="${HERDR_CLOSE_STALE_STATUS:-$HOME/.local/state/herdr/dxp-status.json}"
 roots="${HERDR_CLOSE_STALE_ROOTS:-$HOME/.claude-private:$HOME/.claude-work}"
 now="${HERDR_CLOSE_STALE_NOW:-$(date +%s)}"
 
 # One line per stale workspace or tab: kind<TAB>id<TAB>label<TAB>date of its latest activity.
 # Python exits non-zero, saying why, when herdr's output cannot be read.
-if ! stale="$(python3 -I - "$workspaces" "$agents" "$tabs" "$roots" "$days" "$now" <<'PY'
-import json, os, sys, time
+if ! stale="$(python3 -I - "$workspaces" "$agents" "$tabs" "$status" "$roots" "$days" "$now" <<'PY'
+import json, os, re, sys, time
 from datetime import datetime, timezone
 
-ws_raw, ag_raw, tab_raw, roots, days, now = sys.argv[1:]
+ws_raw, ag_raw, tab_raw, status_path, roots, days, now = sys.argv[1:]
 
 
 def entries(raw, key):
@@ -159,6 +162,20 @@ def control(c):
     return ord(c) < 32 or ord(c) == 127
 
 
+# Issues waiting on someone else: their tabs stay however quiet they are.
+try:
+    with open(status_path) as f:
+        issues = json.load(f).get("issues", {})
+    waiting = {str(n) for n, e in issues.items() if isinstance(e, dict) and e.get("label") == "相手待ち"}
+except (OSError, ValueError, AttributeError):
+    waiting = set()
+
+
+def held(tab):
+    return bool(waiting & set(re.findall(r"\d+", str(tab.get("label") or ""))))
+
+
+held_ws = {t.get("workspace_id") for t in tabs if held(t)}
 cutoff = int(now) - int(days) * 86400
 
 
@@ -189,7 +206,7 @@ def show(kind, gid, group, latest):
 closed = set()
 for w in workspaces:
     wid = w.get("workspace_id")
-    latest = stale(w, "workspace_id", wid)
+    latest = None if wid in held_ws else stale(w, "workspace_id", wid)
     if latest is not None:
         closed.add(wid)
         show("workspace", wid, w, latest)
@@ -197,7 +214,7 @@ for tab in tabs:
     if tab.get("workspace_id") in closed:
         continue
     tid = tab.get("tab_id")
-    latest = stale(tab, "tab_id", tid)
+    latest = None if held(tab) else stale(tab, "tab_id", tid)
     if latest is not None:
         show("tab", tid, tab, latest)
 PY

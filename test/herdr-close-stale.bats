@@ -28,6 +28,7 @@ EOF
   export HERDR_BIN="$TEST_TMPDIR/herdr"
   export HERDR_CLOSE_STALE_ROOTS="$TEST_TMPDIR/acct1:$TEST_TMPDIR/acct2"
   export HERDR_CLOSE_STALE_NOW="$NOW"
+  export HERDR_CLOSE_STALE_STATUS="$TEST_TMPDIR/none.json"
   # Output dates are local time; pin the zone so they are fixed.
   export TZ=UTC
   CMD="$BATS_TEST_DIRNAME/../bin/herdr-close-stale"
@@ -320,4 +321,18 @@ log_at() {
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/calls")" = "tab close wMix:t1" ]
   [ "$output" = "$(printf 'closed old 2026-01-30\nclosed 1')" ]
+}
+
+@test "相手待ちの課題のタブとそのワークスペースは、古くても閉じない" {
+  state "$(ws wWait wait false 1),$(ws wMix mix false 2)" \
+    '{"pane_id":"wWait:p1","tab_id":"wWait:t1","workspace_id":"wWait","agent_status":"idle","agent_session":{"value":"s-a"}},{"pane_id":"wMix:p1","tab_id":"wMix:t1","workspace_id":"wMix","agent_status":"idle","agent_session":{"value":"s-b"}},{"pane_id":"wMix:p2","tab_id":"wMix:t2","workspace_id":"wMix","agent_status":"idle","agent_session":{"value":"s-c"}}'
+  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"wWait:t1","workspace_id":"wWait","label":"#2413","focused":false,"pane_count":1},{"tab_id":"wMix:t1","workspace_id":"wMix","label":"2499 📤","focused":false,"pane_count":1},{"tab_id":"wMix:t2","workspace_id":"wMix","label":"#2501","focused":false,"pane_count":1}]}}'
+  printf '{"issues":{"2413":{"label":"相手待ち"},"2499":{"label":"相手待ち"},"2501":{"label":"優先待ち"}}}' > "$TEST_TMPDIR/st.json"
+  export HERDR_CLOSE_STALE_STATUS="$TEST_TMPDIR/st.json"
+  log_at acct1 s-a $((30 * DAY))
+  log_at acct1 s-b $((30 * DAY))
+  log_at acct1 s-c $((30 * DAY))
+  run "$CMD"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "tab close wMix:t2" ]
 }
