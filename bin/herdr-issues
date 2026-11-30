@@ -21,9 +21,8 @@
 # A tab's issue is "#N" in its label, else a word of 2-5 digits; its repository
 # is the origin of an agent's cwd, and tabs on one issue of one repository
 # share a row. The state column shows only the 🟢 the user puts with g; other
-# emoji on the tab label are not shown. The summary is the
-# conclusion of Claude's last reply heading ("## 【完了】 結論"), else the rest
-# of the label beside the issue's title. Rows and repositories go newest first;
+# emoji on the tab label are not shown. The summary is the rest of the label
+# beside the issue's title; Claude's replies are not shown. Rows and repositories go newest first;
 # rows the user marked 🟢 always show, and the rest show only if they moved
 # today; the others collapse into one count. Tabs without a Claude
 # agent and the board's own tab are left out.
@@ -87,12 +86,6 @@ CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
 RETRY_AFTER = 60
 
-# The heading Claude's replies start with, "## 【完了】 [作業名] 結論"; only
-# the conclusion is used, so any tag and an absent [作業名] are fine.
-HEADING = re.compile(r"^##\s*【[^】\n]+】\s*(?:\[[^\]\n]*\]\s*)?(.*?)\s*$", re.M)
-HEADING_MARK = "【".encode()
-# How far back from the end of a transcript to look for the last reply heading.
-REPLY_SCAN = 2 << 20
 # A long tab label gives way so the other columns stay put.
 ISSUE_WIDTH = 24
 # Repository headings on a screen: bold bright white on one dark blue band.
@@ -258,60 +251,6 @@ def transcripts(sessions):
                 if ext == ".jsonl" and sid in sessions:
                     found.setdefault(sid, []).append(f.path)
     return found
-
-
-def reply_heading(record):
-    # The conclusion in the heading of a reply by the session's own Claude, or None.
-    if not isinstance(record, dict) or record.get("type") != "assistant" \
-            or record.get("isSidechain"):
-        return None
-    message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        content = [{"type": "text", "text": content}]
-    for part in content if isinstance(content, list) else ():
-        if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-            m = HEADING.search(part["text"])
-            if m:
-                return clean(m.group(1).replace("`", ""))
-    return None
-
-
-def scan_reply(path, size):
-    start = max(0, size - REPLY_SCAN)
-    try:
-        with open(path, "rb") as f:
-            f.seek(start)
-            lines = f.read(size - start).split(b"\n")
-    except OSError:
-        return None
-    for line in reversed(lines[1:] if start else lines):
-        # Most lines are tool traffic: skip them unparsed.
-        if b'"assistant"' not in line or HEADING_MARK not in line:
-            continue
-        try:
-            found = reply_heading(json.loads(line))
-        except ValueError:
-            continue
-        # The newest heading decides, even when its conclusion is empty.
-        if found is not None:
-            return found
-    return None
-
-
-replies = {}
-
-
-def last_reply(path):
-    # Rescanned only when the transcript changed since the last redraw.
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    stamp = (st.st_size, st.st_mtime_ns)
-    if path not in replies or replies[path][0] != stamp:
-        replies[path] = (stamp, scan_reply(path, st.st_size))
-    return replies[path][1]
 
 
 def markers():
@@ -514,7 +453,6 @@ def build(t, me):
         infos = dict(zip(lookups, pool.map(issue, lookups)))
     for r in fresh:
         info = infos.get((r["repo"], r["number"]))
-        conclusion = last_reply(r["path"]) if r["path"] else None
         if r["number"]:
             r["ident"] = "#%d" % r["number"] + (" (%dタブ)" % r["count"] if r["count"] > 1 else "")
             # The label stays beside the title so a title from the wrong repository shows.
@@ -523,7 +461,7 @@ def build(t, me):
         else:
             # The label is already the row's name.
             r["ident"], fallback = r["label"] or "−", ""
-        r["summary"] = conclusion or fallback
+        r["summary"] = fallback
     return fresh, len(rows) - len(fresh)
 
 

@@ -355,8 +355,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 }
 
 @test "印の列には herdr の状態や返答の札を出さず、herdr の状態は専用の列に出す" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
-    "$(ag w1:t1 working s1),$(ag w1:t2 blocked s2),$(ag w1:t3 done s3)"
+  repo ra o/a
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 '#21 決めてほしい'),$(tab w1:t2 '#22 落ちた'),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 working s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 blocked s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 done s3)"
   reply s1 '## 【要判断】 [a] 決めてほしい'
   reply s2 '## 【失敗】 [b] 落ちた'
   log_at s1 60
@@ -364,8 +365,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|alpha|working|1分前|決めてほしい"
-  states | grep -qxF "|beta|blocked|2分前|落ちた"
+  states | grep -qxF "|#21|working|1分前|決めてほしい — o/a の題 21"
+  states | grep -qxF "|#22|blocked|2分前|落ちた — o/a の題 22"
   states | grep -qxF "|gamma|done|3分前"
   [ "$(printf '%s\n' "$output" | grep -cE 'あなたの番|要対応|作業中|完了|回答済み|待機|片付け候補|未読|▶|●|✓')" -eq 0 ]
 }
@@ -411,39 +412,27 @@ sys.stdout.write(out.decode())' "$CMD"
   printf '%s' "$output" | grep -qF $'\e[1m3日前'
 }
 
-@test "見出しの結論を概要にし、無ければタブ名の残りと issue タイトルに戻る" {
+@test "返答に見出しがあっても概要はタブ名の残りと issue タイトルのままで、見出しの結論は出さない" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整')" \
-    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
-  reply s1 '## 【完了】 [ログイン] `bin/login` を直して push した'
-  log_at s1 60
-  log_at s2 120
-  run "$CMD" --once
-  [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|bin/login を直して push した"
-  cells | grep -qxF "|#13|2分前|画面調整 — o/a の題 13"
-}
-
-@test "作業名の無い見出しでも結論を概要にする" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
-  reply s1 '## 【回答】 結論だけの見出し'
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 [ログイン] この結論は出ない'
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|alpha|1分前|結論だけの見出し"
+  cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
+  [ "$(printf '%s\n' "$output" | grep -cF 'この結論は出ない')" -eq 0 ]
 }
 
 @test "1 件を 1 行で書き、issue・印・最終対応・概要の列をそろえる" {
   repo ra o/a
   state "$(ws w1 🤖app)" "$(tab w1:t1 '🟢#12 ログイン修正'),$(tab w1:t2 '#130 画面調整')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra")"
-  reply s1 $'作業の報告です\n\n## 【要判断】 [ログイン] ログイン画面の修正方針を決めてほしい\n\n本文'
   log_at s1 300
   log_at s2 600
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' 'app' \
-    '  #12   🟢  idle     5分前   ログイン画面の修正方針を決めてほしい' \
+    '  #12   🟢  idle     5分前   ログイン修正 — o/a の題 12' \
     "$(printf '  #130%6sworking  10分前  画面調整 — o/a の題 130' '')")" ]
 }
 
@@ -456,19 +445,6 @@ sys.stdout.write(out.decode())' "$CMD"
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' 'app' '  alpha  idle  1分前' '  beta   idle  2分前' '' 'lib' '  gamma  idle  3分前')" ]
-}
-
-@test "見出しは最後に見出しを持つ返答から取り、利用者の発言やサブエージェントは見ない" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
-  reply s1 '## 【要判断】 [a] この結論が出る'
-  reply s1 '途中経過だけの返答'
-  say s1 '"## 【完了】 [x] 利用者が貼った見出し"'
-  reply s1 '## 【完了】 [x] サブエージェントの見出し' '{"isSidechain": true}'
-  log_at s1 60
-  run "$CMD" --once
-  [ "$status" -eq 0 ]
-  cells | grep -qxF "|alpha|1分前|この結論が出る"
-  [ "$(printf '%s\n' "$output" | grep -cE '利用者が貼った|サブエージェント')" -eq 0 ]
 }
 
 @test "最新の見出しの結論が空なら、古い見出しの結論は使わない" {
@@ -560,15 +536,15 @@ sys.stdout.write(out.decode())' "$CMD"
 }
 
 @test "--once は COLUMNS の幅で、無ければ 160 桁で行を切って … を付ける" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
-  reply s1 "## 【完了】 [a] $(printf 'x%.0s' $(seq 1 200))"
+  repo ra o/a
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 "#12 $(printf 'x%.0s' $(seq 1 200))")" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|alpha|1分前|$(printf 'x%.0s' $(seq 1 137))…"
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 139))…"
   run env COLUMNS=40 "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|alpha|1分前|$(printf 'x%.0s' $(seq 1 17))…"
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 19))…"
 }
 
 @test "🟢 の行はいつでも出し、ほかは今日動いた行だけを出して残りを 放置 N 件 にまとめる" {
@@ -774,17 +750,15 @@ sys.stdout.write(out.decode())' "$CMD"
 
 @test "ラベル・ワークスペース名・見出し・印の意味の制御文字は出さない" {
   printf '%s\t%s\n' '🟢' "返事$(printf '\033')[31m待ち" > "$HERDR_MARKS_FILE"
-  state "$(ws w1 "🤖do$(u 001b)[2Jts")" "$(tab w1:t1 "🟢x$(u 001b)]0;evil$(u 0007)y$(u 202e)z")" "$(ag w1:t1 idle s1)"
-  mkdir -p "$TEST_TMPDIR/acct/projects/p"
-  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"## 【完了】 [a] %s[31m赤い文字で書いた結論"}]},"timestamp":"%s"}\n' \
-    "$(u 001b)" "$(iso $((NOW - DAY)))" > "$(tx s1)"
+  repo ra o/a
+  state "$(ws w1 "🤖do$(u 001b)[2Jts")" "$(tab w1:t1 "🟢#12 x$(u 001b)]0;evil$(u 0007)y$(u 202e)z $(u 001b)[31m赤い文字で書いた概要")" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$(printf '%s' "$output" | tr -d '\033\007')" = "$output" ]
   # U+202E reverses the text after it on screen.
   [ "$(printf '%s\n' "$output" | grep -cF "$(printf '\342\200\256')")" -eq 0 ]
-  printf '%s\n' "$output" | grep -qF "赤い文字で書いた結論"
+  printf '%s\n' "$output" | grep -qF "赤い文字で書いた概要"
   printf '%s\n' "$output" | grep -qF "🟢"
 }
 
@@ -833,15 +807,14 @@ sys.stdout.write(out.decode())' "$CMD"
 }
 
 @test "端末ではクリックした行のタブへ移ってカーソルもその行へ動き、q で端末を元に戻す" {
-  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
-    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
-  reply s2 '## 【完了】 [b] ベータの結論'
-  reply s3 '## 【回答】 [c] ガンマの結論'
+  repo ra o/a
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 '#21 alpha'),$(tab w1:t2 '#22 beta'),$(tab w1:t3 '#23 gamma ガンマの概要')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s3 "$TEST_TMPDIR/ra")"
   log_at s1 60
   log_at s2 120
   log_at s3 180
   # Newest first: alpha leads and holds the cursor; gamma is last.
-  run board 24 100 wait:gamma cursor:alpha click:ガンマの結論 cursor:gamma key:q
+  run board 24 100 wait:gamma cursor:alpha click:ガンマの概要 cursor:gamma key:q
   [ "${lines[0]}" = "status=0" ]
   [ "${lines[1]}" = "restored=1" ]
   no_missed
