@@ -369,18 +369,48 @@ def write_cursor(tab):
         pass
 
 
+# The tab ids in the order the list panes show them, written by the panes so a
+# key moves the cursor through exactly what is on screen without asking herdr.
+IDS_FILE = os.path.join(os.path.dirname(CURSOR_FILE), "ids")
+# Older than this, the panes are gone and the key builds the list itself.
+IDS_FRESH = 10
+
+
+def write_ids(ids):
+    try:
+        os.makedirs(os.path.dirname(IDS_FILE), exist_ok=True)
+        tmp = "%s.%d" % (IDS_FILE, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(ids))
+        os.replace(tmp, IDS_FILE)
+    except OSError:
+        pass
+
+
+def shown_ids():
+    try:
+        if time.time() - os.stat(IDS_FILE).st_mtime <= IDS_FRESH:
+            with open(IDS_FILE, encoding="utf-8") as f:
+                return [l for l in f.read().split("\n") if l]
+    except OSError:
+        pass
+    found, _ = spaces()
+    return [t[0] for _, _, group in found for t in group]
+
+
 def step(by):
     # Cmd+Opt+Up/Down: the cursor one tab up or down the list; nothing opens.
     lock = one_at_a_time()
+    here = os.environ.get("HERDR_ACTIVE_TAB_ID") or ""
     try:
-        here = active_tab()
-        found, focused = spaces()
+        ids = shown_ids()
+        here = here or active_tab()
     except HerdrError as e:
         print("herdr-spaces: %s" % e, file=sys.stderr)
         return 1
-    ids = [t[0] for _, _, group in found for t in group]
     if not ids:
         return 0
+    focused = here
     at = read_cursor()
     if at not in ids:
         at = here or focused
@@ -421,18 +451,22 @@ def panel(pid):
     try:
         tty.setraw(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
-        found, chosen, due, last, tick, hits = [], 0, 0.0, None, 0, {}
+        found, chosen, due, last, tick, hits, home = [], 0, 0.0, None, 0, {}, ""
         while True:
             if time.time() >= due:
                 try:
                     found, focused = spaces()
+                    # The tab this pane sits in: the one in view when it is seen.
+                    home = text((herdr("pane", "get", ME["id"]).get("pane") or {}).get("tab_id")) \
+                        if ME["id"] else focused
                 except HerdrError:
                     found, focused = [], ""
+                write_ids([t[0] for _, _, group in found for t in group])
                 due = time.time() + REFRESH
             ids = [t[0] for _, _, group in found for t in group]
-            # The shared cursor if Cmd+Opt+Up/Down set it, else the tab in view.
+            # The shared cursor if Cmd+Opt+Up/Down set it, else this pane's tab.
             at = read_cursor()
-            at = at if at in ids else focused
+            at = at if at in ids else (home or focused)
             if at in ids:
                 chosen = ids.index(at)
             tabs = [tab for _, _, group in found for tab in group]

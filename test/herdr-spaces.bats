@@ -227,3 +227,13 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   panel_run
   printf '%s' "$output" | grep -qF $'\e[1;7m ○ three'
 }
+
+@test "next: 一覧が書いた並びがあれば herdr に聞かずにその並びでカーソルを動かす" {
+  mkdir -p "$TEST_TMPDIR/c"
+  export HERDR_SPACES_CURSOR="$TEST_TMPDIR/c/cursor"
+  printf 'w1:t5\nw1:t7\nw1:t9' > "$TEST_TMPDIR/c/ids"
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t7 run "$CMD" next
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HERDR_SPACES_CURSOR")" = "w1:t9" ]
+  [ ! -e "$TEST_TMPDIR/calls" ]
+}
