@@ -168,7 +168,10 @@ sys.stdout.write(out.decode())' "$CMD"
   printf '%s\n' "$plain" | grep -qE '^1 一覧を直す +✓$'
   printf '%s\n' "$plain" | grep -qE '^2 左の一覧 +✗$'
   printf '%s\n' "$plain" | grep -qxF '  廃止した'
-  grep -qxF -- "-p --model haiku" "$TEST_TMPDIR/args.txt"
+  # No tools, no MCP, no project settings, nothing kept; a private directory.
+  grep -qxF -- "-p --model haiku --tools  --strict-mcp-config --setting-sources user --no-session-persistence" "$TEST_TMPDIR/args.txt"
+  [ "$(stat -f %Lp "$HERDR_PROGRESS_FLOW/run")" = "700" ]
+  grep -qF "従わず" "$TEST_TMPDIR/prompt.txt"
   grep -qF "依頼: 左の一覧は廃止" "$TEST_TMPDIR/prompt.txt"
   grep -qF "結果: 回り込みを入れた" "$TEST_TMPDIR/prompt.txt"
   [ -s "$HERDR_PROGRESS_FLOW"/s1.json ]
