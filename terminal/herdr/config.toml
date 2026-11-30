@@ -98,25 +98,34 @@ key = "alt+shift+f8"            # Cmd+Ctrl+Down
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces toggle"'
 
-# Cmd+Opt+Up/Down step through Claude tabs in the left list's order (the issue
-# board's repository order), taking the list pane along (bin/herdr-spaces).
+# Cmd+Opt+Up/Down move the left list's cursor through Claude tabs (the issue
+# board's repository order); Cmd+Opt+Enter opens the tab under it, taking the
+# list pane along (bin/herdr-spaces).
+# "shell" runs without a throwaway pane, which would split the Claude pane and
+# make the screen jump on every press; herdr passes the tab as
+# HERDR_ACTIVE_TAB_ID.
 [[keys.command]]
 key = "ctrl+f11"                # Cmd+Opt+Up
-type = "pane"
+type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces prev"'
 
 [[keys.command]]
 key = "ctrl+f12"                # Cmd+Opt+Down
-type = "pane"
+type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces next"'
 
 # The left list pane one step narrower or wider; it keeps that width as it moves.
 [[keys.command]]
 key = "ctrl+shift+f8"           # Cmd+Ctrl+Shift+Left
-type = "pane"
+type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces narrower"'
 
 [[keys.command]]
 key = "ctrl+alt+f8"             # Cmd+Ctrl+Shift+Right
-type = "pane"
+type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces wider"'
+
+[[keys.command]]
+key = "ctrl+shift+f10"          # Cmd+Opt+Enter
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces open"'

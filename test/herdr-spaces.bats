@@ -8,6 +8,7 @@ setup() {
   CMD="$REPO_DIR/bin/herdr-spaces"
   export HERDR_BIN="$TEST_TMPDIR/herdr" HERDR_PANE_ID="w1:pk" HERDR_SPACES_SELF="/x/herdr-spaces"
   export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
+  export HERDR_SPACES_CURSOR="$TEST_TMPDIR/cursor"
   export HERDR_SPACES_ROOTS="$TEST_TMPDIR/acct"
   # 2026-01-15 12:00 local.
   NOW=$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-01-15 12:00:00" +%s)
@@ -144,22 +145,6 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   grep -qxF "pane focus --direction right --pane w1:pm" "$TEST_TMPDIR/calls"
 }
 
-@test "next / prev: 一覧の順で次と前のタブへ移り、端で反対へ回り、このタブの一覧も連れていく" {
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"}]}}'
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
-  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
-  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
-  said s1 60
-  said s2 120
-  run "$CMD" next
-  [ "$status" -eq 0 ]
-  grep -qxF "pane move w1:pl --tab w1:t2 --split right --target-pane w1:p2 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
-  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
-  rm "$TEST_TMPDIR/calls"
-  # Before the first tab comes the last.
-  run "$CMD" prev
-  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
-}
 
 @test "panel: Claude のタブが無ければそう出す" {
   export FAKE_WS='{"result":{"workspaces":[]}}' FAKE_AGENTS='{"result":{"agents":[]}}' FAKE_TABS='{"result":{"tabs":[]}}'
@@ -175,17 +160,70 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   [ "$(grep '^pane resize' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "pane resize --direction right --amount 0.02 --pane w1:pl|pane resize --direction left --amount 0.02 --pane w1:pl|" ]
 }
 
-@test "next: 移る先のタブに一覧があれば動かさず、その一覧の右へ入力を移す（元のタブへ戻らない）" {
+
+
+@test "next / prev: カーソルだけを一覧の順に動かし、端で反対へ回り、タブは開かない" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2),$(tab w1:t3 three idle 3)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w1:t3)]}}"
+  said s1 60
+  said s2 60
+  said s3 60
+  # herdr's "focused" says t1, but the key was pressed in t2: the cursor starts there.
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t2 run "$CMD" next
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HERDR_SPACES_CURSOR")" = "w1:t3" ]
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t2 run "$CMD" next
+  [ "$(cat "$HERDR_SPACES_CURSOR")" = "w1:t1" ]
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t2 run "$CMD" prev
+  [ "$(cat "$HERDR_SPACES_CURSOR")" = "w1:t3" ]
+  # Nothing was opened or moved.
+  [ "$(grep -c -e '^tab focus' -e '^pane move' -e '^pane get' "$TEST_TMPDIR/calls")" -eq 0 ]
+}
+
+@test "open: カーソルのタブを開き、このタブの一覧を連れていき、カーソルを戻す" {
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"},{"pane_id":"w1:p3","tab_id":"w1:t3","workspace_id":"w1","agent":"claude"}]}}'
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2),$(tab w1:t3 three idle 3)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w1:t3)]}}"
+  said s1 60
+  said s2 60
+  said s3 60
+  printf 'w1:t3' > "$HERDR_SPACES_CURSOR"
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t1 run "$CMD" open
+  [ "$status" -eq 0 ]
+  grep -qxF "pane move w1:pl --tab w1:t3 --split right --target-pane w1:p3 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
+  grep -qxF "tab focus w1:t3" "$TEST_TMPDIR/calls"
+  grep -qxF "pane focus --direction right --pane w1:pm" "$TEST_TMPDIR/calls"
+  [ ! -s "$HERDR_SPACES_CURSOR" ]
+}
+
+@test "open: 先のタブに一覧があれば動かさずその右へ入力を移し、カーソルが無ければ何もしない" {
   export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"},{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pm2","tab_id":"w1:t2","workspace_id":"w1","label":"spaces"}]}}'
   export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
-  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
-  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2),$(tab w1:t3 three idle 3)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w1:t3)]}}"
   said s1 60
-  said s2 120
-  run "$CMD" next
-  [ "$status" -eq 0 ]
+  said s2 60
+  said s3 60
+  printf 'w1:t2' > "$HERDR_SPACES_CURSOR"
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t1 run "$CMD" open
   [ "$(grep -c '^pane move' "$TEST_TMPDIR/calls")" -eq 0 ]
-  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
   grep -qxF "pane focus --direction right --pane w1:pm2" "$TEST_TMPDIR/calls"
-  [ "$(grep -c 'pane focus --direction right --pane w1:pl' "$TEST_TMPDIR/calls")" -eq 0 ]
+  rm "$TEST_TMPDIR/calls"
+  HERDR_PANE_ID= HERDR_ACTIVE_TAB_ID=w1:t1 run "$CMD" open
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^tab focus' "$TEST_TMPDIR/calls")" -eq 0 ]
+}
+
+@test "panel: Cmd+Opt+Up/Down で動かしたカーソルを、今いるタブより優先して出す" {
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2),$(tab w1:t3 three idle 3)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w1:t3)]}}"
+  said s1 60
+  said s2 60
+  said s3 60
+  printf 'w1:t3' > "$HERDR_SPACES_CURSOR"
+  panel_run
+  printf '%s' "$output" | grep -qF $'\e[1;7m ○ three'
 }

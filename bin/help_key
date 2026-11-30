@@ -55,7 +55,8 @@ show_herdr() {
   kv "Cmd+Opt+T"          "New tab"
 
   group "Workspaces"
-  kv "Cmd+Opt+Up / Down"  "Previous / Next Claude tab in the left list order"
+  kv "Cmd+Opt+Up / Down"  "Move the left list's cursor up / down"
+  kv "Cmd+Opt+Enter"      "Open the tab under that cursor"
   kv "fn+Cmd+Up / Down"   "Previous / Next workspace (Karabiner remap)"
   kv "Cmd+Opt+W"          "Close workspace"
   kv "Cmd+Opt+M"          "Mark this session: pick, type a new marker, Ctrl-D to drop one"

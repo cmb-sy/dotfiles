@@ -3,8 +3,10 @@
 
   herdr-spaces toggle        open the pane left of this tab's agent pane, or
                              close it when the tab has one (Cmd+Ctrl+Down)
-  herdr-spaces next | prev   go to the tab after or before this one in the
-                             list (Cmd+Opt+Down/Up), taking the list along
+  herdr-spaces next | prev   move the list's cursor down or up a tab
+                             (Cmd+Opt+Down/Up); nothing opens yet
+  herdr-spaces open          go to the cursor's tab (Cmd+Opt+Enter), taking
+                             this tab's list along
   herdr-spaces wider | narrower
                              widen or narrow this tab's list (Cmd+Ctrl+Shift+
                              Right/Left); it keeps that width as it moves
@@ -18,10 +20,11 @@ The pane carries the label "spaces", which is how toggle and next/prev find
 it. Overrides: HERDR_BIN, HERDR_PANE_ID (the pane the command runs in),
 HERDR_SPACES_SELF (the command a new pane runs; default this file),
 HERDR_ISSUES_ORDER (the repository order shared with herdr-issues),
+HERDR_SPACES_CURSOR (the shared cursor file),
 HERDR_SPACES_ROOTS (colon-separated dirs holding projects/), HERDR_SPACES_NOW
 (epoch seconds).
 """
-import calendar, glob, json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
+import calendar, fcntl, glob, json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
 
 HERDR = os.environ.get("HERDR_BIN") or "herdr"
 HOME = os.path.expanduser("~")
@@ -305,12 +308,30 @@ def follow(tab, me=None):
         pass
 
 
+def active_tab():
+    # The tab the key was pressed in. herdr hands a key's "shell" command the
+    # active tab; a pane command (or a run by hand) has its own pane instead.
+    tab = os.environ.get("HERDR_ACTIVE_TAB_ID") or ""
+    me = os.environ.get("HERDR_PANE_ID") or ""
+    if not tab and me:
+        tab = text((herdr("pane", "get", me).get("pane") or {}).get("tab_id"))
+    return tab
+
+
+def one_at_a_time():
+    # Keys pressed in a row run in turn, each on the layout the last one left.
+    try:
+        lock = open(os.path.join(os.environ.get("TMPDIR") or "/tmp", "herdr-spaces.lock"), "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return lock
+    except OSError:
+        return None
+
+
 def resize(by):
     # Cmd+Ctrl+Shift+Left/Right: this tab's list one step narrower or wider.
-    me = os.environ.get("HERDR_PANE_ID") or ""
     try:
-        here = herdr("pane", "get", me).get("pane") or {} if me else {}
-        tab = text(here.get("tab_id"))
+        tab = active_tab()
         panes = herdr("pane", "list", "--workspace", tab.split(":")[0]).get("panes") or [] if tab else []
         mine = next((text(p.get("pane_id")) for p in panes
                      if text(p.get("tab_id")) == tab and text(p.get("label")) == LABEL), "")
@@ -323,12 +344,36 @@ def resize(by):
     return 0
 
 
-def step(by):
-    # Cmd+Opt+Up/Down: the tab before or after this one in the list, taking
-    # this tab's list pane along when it has one.
-    me = os.environ.get("HERDR_PANE_ID") or ""
+# The list's cursor, shared by every tab's list pane and the keys: the tab id
+# Cmd+Opt+Up/Down moved it to. None means it rests on the tab in view.
+CURSOR_FILE = os.environ.get("HERDR_SPACES_CURSOR") or os.path.join(
+    HOME, ".cache", "herdr-spaces", "cursor")
+
+
+def read_cursor():
     try:
-        here = herdr("pane", "get", me).get("pane") or {} if me else {}
+        with open(CURSOR_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write_cursor(tab):
+    try:
+        os.makedirs(os.path.dirname(CURSOR_FILE), exist_ok=True)
+        tmp = CURSOR_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(tab)
+        os.replace(tmp, CURSOR_FILE)
+    except OSError:
+        pass
+
+
+def step(by):
+    # Cmd+Opt+Up/Down: the cursor one tab up or down the list; nothing opens.
+    lock = one_at_a_time()
+    try:
+        here = active_tab()
         found, focused = spaces()
     except HerdrError as e:
         print("herdr-spaces: %s" % e, file=sys.stderr)
@@ -336,15 +381,34 @@ def step(by):
     ids = [t[0] for _, _, group in found for t in group]
     if not ids:
         return 0
-    tab = text(here.get("tab_id")) or focused
-    nxt = ids[(ids.index(tab) + by) % len(ids)] if tab in ids else ids[0]
+    at = read_cursor()
+    if at not in ids:
+        at = here or focused
+    write_cursor(ids[(ids.index(at) + by) % len(ids)] if at in ids else ids[0])
+    return 0
+
+
+def open_cursor():
+    # Cmd+Opt+Enter: go to the cursor's tab, taking this tab's list along.
+    lock = one_at_a_time()
     try:
-        panes = herdr("pane", "list", "--workspace", tab.split(":")[0]).get("panes") or [] if tab else []
+        here = active_tab()
+        found, _ = spaces()
+    except HerdrError as e:
+        print("herdr-spaces: %s" % e, file=sys.stderr)
+        return 1
+    ids = [t[0] for _, _, group in found for t in group]
+    target = read_cursor()
+    write_cursor("")
+    if target not in ids or target == here:
+        return 0
+    try:
+        panes = herdr("pane", "list", "--workspace", here.split(":")[0]).get("panes") or [] if here else []
     except HerdrError:
         panes = []
     mine = next((text(p.get("pane_id")) for p in panes
-                 if text(p.get("tab_id")) == tab and text(p.get("label")) == LABEL), "")
-    follow(nxt, mine)
+                 if text(p.get("tab_id")) == here and text(p.get("label")) == LABEL), "")
+    follow(target, mine)
     return 0
 
 
@@ -364,11 +428,13 @@ def panel(pid):
                     found, focused = spaces()
                 except HerdrError:
                     found, focused = [], ""
-                ids = [t[0] for _, _, group in found for t in group]
-                # The cursor marks the tab in view.
-                if focused in ids:
-                    chosen = ids.index(focused)
                 due = time.time() + REFRESH
+            ids = [t[0] for _, _, group in found for t in group]
+            # The shared cursor if Cmd+Opt+Up/Down set it, else the tab in view.
+            at = read_cursor()
+            at = at if at in ids else focused
+            if at in ids:
+                chosen = ids.index(at)
             tabs = [tab for _, _, group in found for tab in group]
             chosen = min(chosen, max(len(tabs) - 1, 0))
             size = os.get_terminal_size()
@@ -403,6 +469,7 @@ def panel(pid):
             if data in (b"q", b"\x03"):
                 return 0
             if go is not None and go < len(tabs):
+                write_cursor("")
                 follow(tabs[go][0])
     except KeyboardInterrupt:
         return 0
@@ -417,11 +484,13 @@ def main(argv):
         return toggle()
     if argv in (["wider"], ["narrower"]):
         return resize(1 if argv == ["wider"] else -1)
+    if argv == ["open"]:
+        return open_cursor()
     if argv in (["next"], ["prev"]):
         return step(1 if argv == ["next"] else -1)
     if len(argv) == 2 and argv[0] == "panel" and argv[1]:
         return panel(argv[1])
-    print("usage: herdr-spaces toggle | next | prev | wider | narrower | panel <pane_id>", file=sys.stderr)
+    print("usage: herdr-spaces toggle | next | prev | open | wider | narrower | panel <pane_id>", file=sys.stderr)
     return 2
 
 
