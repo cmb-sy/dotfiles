@@ -1,8 +1,9 @@
 #!/bin/bash
 # A live board of herdr tabs, one row per issue or tab under a heading per
 # repository: the issue or label, the marker the user put on the tab
-# (herdr-mark) with its meaning, the last activity and a summary. Enter on the
-# cursor row, or a click on any row, focuses that tab.
+# (herdr-mark) with its meaning, the last activity, a tag saying whose move it
+# is and a summary. Enter on the cursor row, or a click on any row, focuses
+# that tab.
 #
 #   herdr-issues          redraw every 5 s; up/down or j/k move the cursor;
 #                         g puts 🟢 on the cursor row's tab or takes it off;
@@ -25,7 +26,9 @@
 # section's mode (see HERDR_ISSUES_SUMMARY): "last" (default) is the first
 # sentence of the conclusion in Claude's last reply heading ("## 【完了】 結論"),
 # at most 30 columns, else the title text; "title" is the rest of the label
-# beside the issue's title; "none" leaves it empty. Rows and repositories go newest first;
+# beside the issue's title; "none" leaves it empty. The tag ahead of the
+# summary is 【作業中】 while an agent of the row works, else 【指示待ち】.
+# Rows and repositories go newest first;
 # rows the user marked 🟢 always show, and the rest show only if they moved
 # today; the others collapse into one count. Tabs without a Claude
 # agent and the board's own tab are left out.
@@ -114,6 +117,8 @@ TODAY_STYLE = "1;32"
 # Agent states, busiest first: a row shows the busiest of its tabs' agents.
 STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
 STATUS_STYLE = {"working": "1;32", "blocked": "1;33", "waiting": "1;33", "idle": "90"}
+# The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
+TAG_STYLE = {"作業中": "1;32", "指示待ち": "90"}
 
 # "#123" anywhere, else a word of 2-5 digits ("2386 ✅"). "1" or "debug2" is no issue.
 HASH_ISSUE = re.compile(r"#([1-9][0-9]{0,5})(?![0-9])")
@@ -562,6 +567,7 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
+        r["tag"], r["detail"] = "作業中" if r["status"] == "working" else "指示待ち", ""
     return fresh, len(rows) - len(fresh)
 
 
@@ -692,7 +698,11 @@ def table(rows, t, band=None):
                 # A column with nothing in any row (no markers at all) takes no room.
                 if w:
                     pieces += [(centre(value, w) if i == 1 else pad(value, w), style), ("  ", None)]
-            lines.append((pieces + [(r["summary"], "1")], r["tab"]))
+            # The tag leads the last column, the summary follows it.
+            pieces.append(("【%s】%s" % (r["tag"], r["detail"]), TAG_STYLE[r["tag"]]))
+            if r["summary"]:
+                pieces += [("  ", None), (r["summary"], "1")]
+            lines.append((pieces, r["tab"]))
     return lines
 
 

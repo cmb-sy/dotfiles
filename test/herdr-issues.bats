@@ -134,9 +134,33 @@ print(json.dumps(line, ensure_ascii=False))' "$2" "$(iso $((NOW - DAY)))" "${3:-
 # cells: the output with each run of 2+ spaces as "|". A row reads
 # "|<issue>|<marker and meaning>|<time>|<summary>"; a row without a marker
 # reads "|<issue>|<time>|<summary>".
-# The agent state column is left out; its own tests read it with states.
-cells() { printf '%s\n' "$output" | sed -E 's/  +/|/g; s/\|(working|blocked|waiting|done|idle)\|/|/'; }
+# The agent state and the tag (【作業中】…) are left out; their own tests read them with states.
+cells() {
+  printf '%s\n' "$output" | sed -E 's/  +/|/g; s/\|(working|blocked|waiting|done|idle)\|/|/' \
+    | sed -E 's/\|【(作業中|あなた待ち|相手待ち|優先待ち|未着手|済み|指示待ち)】[^|]*//'
+}
 states() { printf '%s\n' "$output" | sed -E 's/  +/|/g'; }
+
+# tty_once: --once in a 24x160 pty, so the colours show; prints the raw output.
+tty_once() {
+  python3 -c '
+import fcntl, os, pty, struct, sys, termios
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 160, 0, 0))
+    os.execv(sys.argv[1], [sys.argv[1], "--once"])
+out = b""
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode())' "$CMD"
+}
 
 # rows / heads: the row lines (indented under their heading) and the
 # repository headings, in order.
@@ -313,8 +337,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "  #2413  🟢  idle  1分前"
-  printf '%s\n' "$output" | grep -qxF "  #2410      idle  2分前"
+  printf '%s\n' "$output" | grep -qxF "  #2413  🟢  idle  1分前  【指示待ち】"
+  printf '%s\n' "$output" | grep -qxF "  #2410      idle  2分前  【指示待ち】"
 }
 
 @test "登録した順にリポジトリを固定し、登録の無いものは下に新しい順で出す" {
@@ -336,7 +360,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "  alpha  idle  1分前"
+  printf '%s\n' "$output" | grep -qxF "  alpha  idle  1分前  【指示待ち】"
 }
 
 @test "🟢 以外の印はタブ名の先頭にあっても出さない" {
@@ -367,10 +391,11 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#21|working|1分前|決めてほしい — o/a の題 21"
-  states | grep -qxF "|#22|blocked|2分前|落ちた — o/a の題 22"
-  states | grep -qxF "|gamma|done|3分前"
-  [ "$(printf '%s\n' "$output" | grep -cE 'あなたの番|要対応|作業中|完了|回答済み|待機|片付け候補|未読|▶|●|✓')" -eq 0 ]
+  states | grep -qxF "|#21|working|1分前|【作業中】|決めてほしい — o/a の題 21"
+  states | grep -qxF "|#22|blocked|2分前|【指示待ち】|落ちた — o/a の題 22"
+  states | grep -qxF "|gamma|done|3分前|【指示待ち】"
+  # The tag column has its own words (【作業中】); the other columns have none of these.
+  [ "$(cells | grep -cE 'あなたの番|要対応|作業中|完了|回答済み|待機|片付け候補|未読|▶|●|✓')" -eq 0 ]
 }
 
 @test "同じ issue のタブは最も忙しい状態を出し、知らない状態もそのまま出す" {
@@ -390,28 +415,36 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 🟢beta)" "$(ag w1:t1 working s1),$(ag w1:t2 idle s2)"
   log_at s1 60
   log_at s2 $((3 * DAY))
-  run python3 -c '
-import fcntl, os, pty, struct, sys, termios
-pid, fd = pty.fork()
-if pid == 0:
-    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-    os.execv(sys.argv[1], [sys.argv[1], "--once"])
-out = b""
-while True:
-    try:
-        chunk = os.read(fd, 65536)
-    except OSError:
-        break
-    if not chunk:
-        break
-    out += chunk
-os.waitpid(pid, 0)
-sys.stdout.write(out.decode())' "$CMD"
+  run tty_once
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[1;32mworking'
   printf '%s' "$output" | grep -qF $'\e[90midle'
   printf '%s' "$output" | grep -qF $'\e[1;32m1分前'
   printf '%s' "$output" | grep -qF $'\e[1m3日前'
+}
+
+@test "右端に札を出し、working のエージェントがいれば【作業中】、手がかりが無ければ【指示待ち】にする" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整'),$(tab w1:t3 '#13 画面調整の続き')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 working s3 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#12|idle|1分前|【指示待ち】|ログイン修正 — o/a の題 12"
+  # One working agent among the row's tabs is enough.
+  states | grep -qxF "|#13 (2タブ)|working|2分前|【作業中】|画面調整 — o/a の題 13"
+}
+
+@test "端末では札に色を付け、【作業中】は緑の太字・【指示待ち】は灰色にする" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta)" "$(ag w1:t1 working s1),$(ag w1:t2 idle s2)"
+  log_at s1 60
+  log_at s2 120
+  run tty_once
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m【指示待ち】\e[0m'
 }
 
 @test "title モードは返答に見出しがあっても、タブ名の残りと issue タイトルを概要にする" {
@@ -487,8 +520,8 @@ sys.stdout.write(out.decode())' "$CMD"
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' 'app' \
-    '  #12   🟢  idle     5分前   ログイン修正 — o/a の題 12' \
-    "$(printf '  #130%6sworking  10分前  画面調整 — o/a の題 130' '')")" ]
+    '  #12   🟢  idle     5分前   【指示待ち】  ログイン修正 — o/a の題 12' \
+    "$(printf '  #130%6sworking  10分前  【作業中】  画面調整 — o/a の題 130' '')")" ]
 }
 
 @test "リポジトリ名だけの見出しの下に並べ、リポジトリの間を空ける" {
@@ -499,7 +532,8 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' 'app' '  alpha  idle  1分前' '  beta   idle  2分前' '' 'lib' '  gamma  idle  3分前')" ]
+  [ "$output" = "$(printf '%s\n' 'app' '  alpha  idle  1分前  【指示待ち】' '  beta   idle  2分前  【指示待ち】' '' \
+    'lib' '  gamma  idle  3分前  【指示待ち】')" ]
 }
 
 @test "最新の見出しの結論が空なら、古い見出しの結論は使わない" {
@@ -534,7 +568,7 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' 'dots' '  alpha  idle  1分前')" ]
+  [ "$output" = "$(printf '%s\n' 'dots' '  alpha  idle  1分前  【指示待ち】')" ]
 }
 
 @test "タブ名の絵文字は issue と概要の列に出さない" {
@@ -596,10 +630,11 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 139))…"
+  # 【指示待ち】 and its gap take 14 of the columns.
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 125))…"
   run env COLUMNS=40 "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 19))…"
+  cells | grep -qxF "|#12|1分前|$(printf 'x%.0s' $(seq 1 5))…"
 }
 
 @test "🟢 の行はいつでも出し、ほかは今日動いた行だけを出して残りを 放置 N 件 にまとめる" {
