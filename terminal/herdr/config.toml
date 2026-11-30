@@ -95,3 +95,14 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --order"'
 key = "alt+f8"                  # Cmd+Ctrl+Right
 type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-progress toggle"'
+
+# The right pane wider or narrower; the next open keeps that width.
+[[keys.command]]
+key = "ctrl+shift+f8"           # Cmd+Ctrl+Shift+Left
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-progress wider"'
+
+[[keys.command]]
+key = "ctrl+alt+f8"             # Cmd+Ctrl+Shift+Right
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-progress narrower"'

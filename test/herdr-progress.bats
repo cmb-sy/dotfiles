@@ -176,3 +176,20 @@ sys.stdout.write(out.decode())' "$CMD"
   grep -qF "結果: 回り込みを入れた" "$TEST_TMPDIR/prompt.txt"
   [ -s "$HERDR_PROGRESS_FLOW"/s1.json ]
 }
+
+@test "wider / narrower: このタブの右のペインを広げ・狭め、その幅を次に開くときに使う" {
+  panes "$(pane w1:p2 '' claude)" "$(pane w1:p9 progress)"
+  HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" wider
+  [ "$status" -eq 0 ]
+  HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" narrower
+  [ "$(grep '^pane resize' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "pane resize --direction left --amount 0.02 --pane w1:p9|pane resize --direction right --amount 0.02 --pane w1:p9|" ]
+  # The fake layout says 140 is w1:p2's width; w1:p9 has none, so nothing is kept.
+  [ ! -e "$HERDR_PROGRESS_FLOW/width" ]
+  mkdir -p "$HERDR_PROGRESS_FLOW"
+  printf '55' > "$HERDR_PROGRESS_FLOW/width"
+  rm "$TEST_TMPDIR/calls"
+  panes "$(pane w1:p2 '' claude)"
+  HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" toggle
+  # 140 columns: the Claude pane keeps 1 - 56/140 of it.
+  grep -qxF "pane split w1:p2 --direction right --ratio 0.6000 --no-focus" "$TEST_TMPDIR/calls"
+}

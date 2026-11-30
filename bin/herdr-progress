@@ -5,6 +5,9 @@ the right of the Claude pane.
   herdr-progress toggle        open the pane beside the Claude pane of the tab
                                the key was pressed in, or close it when that
                                tab has one (Cmd+Ctrl+Right)
+  herdr-progress wider | narrower
+                               widen or narrow this tab's pane (Cmd+Ctrl+
+                               Shift+Left/Right); the next open uses that width
   herdr-progress panel <pane>  show the session of the Claude agent in <pane>;
                                q closes it
 
@@ -91,9 +94,57 @@ def pane_width(pid):
         return None
 
 
+# The width the user last chose with wider / narrower, kept for the next open.
+WIDTH_FILE = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
+                          os.path.join(HOME, ".cache", "herdr-progress"), "width")
+# One press of wider / narrower, as a share of the tab's width.
+STEP = "0.02"
+
+
+def saved_width():
+    try:
+        with open(WIDTH_FILE, encoding="utf-8") as f:
+            w = int(f.read().strip())
+        return w if 16 <= w <= 200 else WIDTH
+    except (OSError, ValueError):
+        return WIDTH
+
+
+def active_pane():
+    # A key runs as a detached "shell" command: herdr names the active pane.
+    return os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID") or ""
+
+
+def resize(by):
+    # Cmd+Ctrl+Shift+Left/Right: this tab's pane wider or narrower; the
+    # result is kept as the width the next open uses.
+    me = active_pane()
+    if not me:
+        print("herdr-progress: run inside herdr", file=sys.stderr)
+        return 1
+    try:
+        here = herdr("pane", "get", me).get("pane") or {}
+        tab, ws = text(here.get("tab_id")), text(here.get("workspace_id"))
+        mine = next((text(p.get("pane_id")) for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
+                     if text(p.get("tab_id")) == tab and text(p.get("label")) == LABEL), "")
+        if not mine:
+            return 0
+        # The pane sits on the right: moving its left edge left widens it.
+        herdr("pane", "resize", "--direction", "left" if by > 0 else "right",
+              "--amount", STEP, "--pane", mine)
+        got = pane_width(mine)
+        if got:
+            os.makedirs(os.path.dirname(WIDTH_FILE), exist_ok=True)
+            with open(WIDTH_FILE, "w", encoding="utf-8") as f:
+                f.write(str(got))
+    except (HerdrError, OSError) as e:
+        print("herdr-progress: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
 def toggle():
-    # The key runs as a detached "shell" command: herdr names the active pane.
-    me = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID") or ""
+    me = active_pane()
     if not me:
         print("herdr-progress: run inside herdr", file=sys.stderr)
         return 1
@@ -113,7 +164,8 @@ def toggle():
         pid = text(target.get("pane_id"))
         total = pane_width(pid)
         # herdr gives the new pane the rest of the split pane's width.
-        ratio = "%.4f" % (1 - (WIDTH + 1) / total) if total and total > WIDTH * 2 else "0.75"
+        want = saved_width()
+        ratio = "%.4f" % (1 - (want + 1) / total) if total and total > want + 20 else "0.75"
         new = text((herdr("pane", "split", pid, "--direction", "right", "--ratio", ratio,
                           "--no-focus").get("pane") or {}).get("pane_id"))
         if not new:
@@ -529,9 +581,11 @@ def panel(pid):
 def main(argv):
     if argv == ["toggle"]:
         return toggle()
+    if argv in (["wider"], ["narrower"]):
+        return resize(1 if argv == ["wider"] else -1)
     if len(argv) == 2 and argv[0] == "panel" and argv[1]:
         return panel(argv[1])
-    print("usage: herdr-progress toggle | panel <pane_id>", file=sys.stderr)
+    print("usage: herdr-progress toggle | wider | narrower | panel <pane_id>", file=sys.stderr)
     return 2
 
 
