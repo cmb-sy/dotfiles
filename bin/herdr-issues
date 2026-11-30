@@ -20,8 +20,8 @@
 # workspace lists with the transcripts (<root>/projects/*/<session>.jsonl).
 # A tab's issue is "#N" in its label, else a word of 2-5 digits; its repository
 # is the origin of an agent's cwd, and tabs on one issue of one repository
-# share a row. The state is only the marker leading the tab label, as long as
-# it is in the user's set; nothing else decides it. The summary is the
+# share a row. The state column shows only the 🟢 the user puts with g; other
+# emoji on the tab label are not shown. The summary is the
 # conclusion of Claude's last reply heading ("## 【完了】 結論"), else the rest
 # of the label beside the issue's title. Rows and repositories go newest first;
 # rows the user marked 🟢 always show, and the rest show only if they moved
@@ -487,7 +487,8 @@ def build(t, me):
         groups.setdefault(key, []).append({
             "tab": tid,
             "label": plain(label),
-            "marker": marker,
+            # Only the 🟢 the user puts with g shows; other emoji on the tab are dropped.
+            "marker": GREEN if GREEN in marker.split() else "",
             "last": last,
             "path": path,
             "ws": names.get(wid) or "−",

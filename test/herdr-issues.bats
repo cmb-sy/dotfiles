@@ -279,41 +279,41 @@ PY
 # no_missed: every wait and click of the last board run found its text.
 no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 
-@test "状態の列はタブ名の先頭の印とその意味だけを出す" {
+@test "印の列は g で付けた 🟢 だけを出し、ほかの絵文字は出さない" {
   repo ra o/a
   state "$(ws w1 🤖app)" \
-    "$(tab w1:t1 '📤#12 ログイン修正'),$(tab w1:t2 '✅alpha'),$(tab w1:t3 beta),$(tab w1:t4 '🔵gamma'),$(tab w1:t5 'delta 🔥')" \
+    "$(tab w1:t1 '📤#12 ログイン修正'),$(tab w1:t2 '🟢alpha'),$(tab w1:t3 beta),$(tab w1:t4 '🔵gamma'),$(tab w1:t5 'delta 🔥')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5)"
   for i in 1 2 3 4 5; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|📤|1分前|ログイン修正 — o/a の題 12"
-  cells | grep -qxF "|alpha|✅|2分前"
+  cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
+  cells | grep -qxF "|alpha|🟢|2分前"
   # No marker from the set leads these labels, so the state stays blank.
   cells | grep -qxF "|beta|3分前"
   cells | grep -qxF "|gamma|4分前"
-  cells | grep -qxF "|delta|🔥|5分前"
+  cells | grep -qxF "|delta|5分前"
 }
 
-@test "タブ名の後ろに並ぶ絵文字も状態に出し、意味は最後の印から付ける" {
-  state "$(ws w1 dxp)" "$(tab w1:t1 '2413 🥇 📤'),$(tab w1:t2 '2410 ✅'),$(tab w1:t3 '2497 🥉 ✅')" \
+@test "タブ名の後ろの 🟢 も印に出し、ほかの絵文字は出さない" {
+  state "$(ws w1 dxp)" "$(tab w1:t1 '2413 🥇 📤'),$(tab w1:t2 '2410 🟢'),$(tab w1:t3 '2497 🥉 ✅')" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
   for i in 1 2 3; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#2413|🥇 📤|1分前"
-  cells | grep -qxF "|#2410|✅|2分前"
-  cells | grep -qxF "|#2497|🥉 ✅|3分前"
+  cells | grep -qxF "|#2413|1分前"
+  cells | grep -qxF "|#2410|🟢|2分前"
+  cells | grep -qxF "|#2497|3分前"
 }
 
-@test "印の列は中央にそろえ、1 つだけの印も 2 つ並びの真ん中に置く" {
-  state "$(ws w1 dxp)" "$(tab w1:t1 '2413 🥇 📤'),$(tab w1:t2 '2410 ✅')" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+@test "印の列は 🟢 の幅でそろえ、印の無い行は空ける" {
+  state "$(ws w1 dxp)" "$(tab w1:t1 '2413 🟢'),$(tab w1:t2 '2410 ✅')" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
   log_at s1 60
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "  #2413  🥇 📤  idle  1分前"
-  printf '%s\n' "$output" | grep -qxF "  #2410   ✅    idle  2分前"
+  printf '%s\n' "$output" | grep -qxF "  #2413  🟢  idle  1分前"
+  printf '%s\n' "$output" | grep -qxF "  #2410      idle  2分前"
 }
 
 @test "登録した順にリポジトリを固定し、登録の無いものは下に新しい順で出す" {
@@ -338,12 +338,12 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '%s\n' "$output" | grep -qxF "  alpha  idle  1分前"
 }
 
-@test "印の意味が空なら印だけを出す" {
+@test "🟢 以外の印はタブ名の先頭にあっても出さない" {
   state "$(ws w1 🤖dots)" "$(tab w1:t1 '🌲alpha')" "$(ag w1:t1 idle s1)"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|alpha|🌲|1分前"
+  cells | grep -qxF "|alpha|1分前"
 }
 
 @test "印の一覧が無くても一覧を出し、状態は空にする" {
@@ -435,7 +435,7 @@ sys.stdout.write(out.decode())' "$CMD"
 
 @test "1 件を 1 行で書き、issue・印・最終対応・概要の列をそろえる" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '📤#12 ログイン修正'),$(tab w1:t2 '#130 画面調整')" \
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '🟢#12 ログイン修正'),$(tab w1:t2 '#130 画面調整')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra")"
   reply s1 $'作業の報告です\n\n## 【要判断】 [ログイン] ログイン画面の修正方針を決めてほしい\n\n本文'
   log_at s1 300
@@ -443,7 +443,7 @@ sys.stdout.write(out.decode())' "$CMD"
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' 'app' \
-    '  #12   📤  idle     5分前   ログイン画面の修正方針を決めてほしい' \
+    '  #12   🟢  idle     5分前   ログイン画面の修正方針を決めてほしい' \
     "$(printf '  #130%6sworking  10分前  画面調整 — o/a の題 130' '')")" ]
 }
 
@@ -506,7 +506,7 @@ sys.stdout.write(out.decode())' "$CMD"
   [ "$output" = "$(printf '%s\n' 'dots' '  alpha  idle  1分前')" ]
 }
 
-@test "タブ名の絵文字は状態の列にだけ出し、issue と概要の列には出さない" {
+@test "タブ名の絵文字は issue と概要の列に出さない" {
   repo ra o/a
   state "$(ws w1 🤖app)" "$(tab w1:t1 '2499 🥉 📤'),$(tab w1:t2 'final-judge 新設 🔥'),$(tab w1:t3 '★整理 ✅')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
@@ -515,9 +515,9 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#2499|🥉 📤|1分前|o/a の題 2499"
-  cells | grep -qxF "|final-judge 新設|🔥|2分前"
-  cells | grep -qxF "|整理|✅|3分前"
+  cells | grep -qxF "|#2499|1分前|o/a の題 2499"
+  cells | grep -qxF "|final-judge 新設|2分前"
+  cells | grep -qxF "|整理|3分前"
   # A symbol glued to a word is not a marker and is dropped.
   [ "$(printf '%s\n' "$output" | grep -cF "★")" -eq 0 ]
 }
@@ -607,7 +607,7 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#2413|🔥|1分前|o/mapped の題 2413"
+  cells | grep -qxF "|#2413|1分前|o/mapped の題 2413"
   cells | grep -qxF "|#7|2分前|x"
   [ "$(cat "$TEST_TMPDIR/gh-calls")" = "issue view 2413 --repo o/mapped --json title" ]
 }
@@ -639,7 +639,7 @@ sys.stdout.write(out.decode())' "$CMD"
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#2386|📤|1分前|x"
+  cells | grep -qxF "|#2386|1分前|x"
 }
 
 @test "同じ issue のタブは 1 件にまとめる" {
@@ -657,13 +657,13 @@ sys.stdout.write(out.decode())' "$CMD"
 
 @test "同じ issue のまとめでは、印の付いたタブを見せる" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '📤#12 前半'),$(tab w1:t2 '#12 後半')" \
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '🟢#12 前半'),$(tab w1:t2 '#12 後半')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
   log_at s1 3600
   log_at s2 300
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12 (2タブ)|📤|5分前|前半 — o/a の題 12"
+  cells | grep -qxF "|#12 (2タブ)|🟢|5分前|前半 — o/a の題 12"
 }
 
 @test "別リポジトリの同じ番号はまとめない" {
@@ -773,8 +773,8 @@ sys.stdout.write(out.decode())' "$CMD"
 }
 
 @test "ラベル・ワークスペース名・見出し・印の意味の制御文字は出さない" {
-  printf '%s\t%s\n' '📤' "返事$(printf '\033')[31m待ち" > "$HERDR_MARKS_FILE"
-  state "$(ws w1 "🤖do$(u 001b)[2Jts")" "$(tab w1:t1 "📤x$(u 001b)]0;evil$(u 0007)y$(u 202e)z")" "$(ag w1:t1 idle s1)"
+  printf '%s\t%s\n' '🟢' "返事$(printf '\033')[31m待ち" > "$HERDR_MARKS_FILE"
+  state "$(ws w1 "🤖do$(u 001b)[2Jts")" "$(tab w1:t1 "🟢x$(u 001b)]0;evil$(u 0007)y$(u 202e)z")" "$(ag w1:t1 idle s1)"
   mkdir -p "$TEST_TMPDIR/acct/projects/p"
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"## 【完了】 [a] %s[31m赤い文字で書いた結論"}]},"timestamp":"%s"}\n' \
     "$(u 001b)" "$(iso $((NOW - DAY)))" > "$(tx s1)"
@@ -785,7 +785,7 @@ sys.stdout.write(out.decode())' "$CMD"
   # U+202E reverses the text after it on screen.
   [ "$(printf '%s\n' "$output" | grep -cF "$(printf '\342\200\256')")" -eq 0 ]
   printf '%s\n' "$output" | grep -qF "赤い文字で書いた結論"
-  printf '%s\n' "$output" | grep -qF "📤"
+  printf '%s\n' "$output" | grep -qF "🟢"
 }
 
 @test "不正な引数は使い方を出して 2 で終わる" {
@@ -967,7 +967,7 @@ two_repos() {
 @test "まとめた件のクリックは、印の付いたタブか最も新しいタブへ移る" {
   repo ra o/a
   state "$(ws w1 🤖app)" \
-    "$(tab w1:t1 '📤#12 前半'),$(tab w1:t2 '#12 後半'),$(tab w1:t3 '#13 前半'),$(tab w1:t4 '#13 後半')" \
+    "$(tab w1:t1 '🟢#12 前半'),$(tab w1:t2 '#12 後半'),$(tab w1:t3 '#13 前半'),$(tab w1:t4 '#13 後半')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s3 "$TEST_TMPDIR/ra"),$(ag w1:t4 idle s4 "$TEST_TMPDIR/ra")"
   log_at s1 $((2 * DAY))
   log_at s2 300
