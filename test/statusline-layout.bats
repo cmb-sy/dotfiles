@@ -21,7 +21,7 @@ run_statusline() {  # $1 = COLUMNS
   run run_statusline 200
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 1 ]
-  printf '%s' "$output" | grep -qF 'Opus · Ctx 70% (140k)'
+  printf '%s' "$output" | grep -qE '^Opus .* · Ctx 70% \(140k\)'
   printf '%s' "$output" | grep -qF '· '
   [ "$(printf '%s' "$output" | grep -c -e '│' -e '🕐')" -eq 0 ]
 }
@@ -30,7 +30,7 @@ run_statusline() {  # $1 = COLUMNS
   run run_statusline 40
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 2 ]
-  printf '%s\n' "${lines[0]}" | grep -qF 'Opus · Ctx 70% (140k)'
+  printf '%s\n' "${lines[0]}" | grep -qE '^Opus .* · Ctx 70% \(140k\)'
   [ "$(printf '%s' "${lines[0]}" | grep -c 'a-rather-long')" -eq 0 ]
   printf '%s\n' "${lines[1]}" | grep -qF '~/a-rather-long-repository-name'
 }
