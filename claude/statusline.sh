@@ -249,11 +249,10 @@ fi
 # Repo name is still not shown; the directory path already carries it.
 # ==============================================================================
 
-sec_dir="" pane_dir="" pane_branch="" pane_dirty=""
+sec_dir=""
 tilde="~"  # bash 3.2 keeps the backslash of \~ in a substitution
 if has_val "$DIR"; then
   sec_dir="${C_REPO}$(printf '\xef\x81\xbc') ${DIR/#$HOME/$tilde}${RST}"
-  pane_dir="${C_REPO}${DIR/#$HOME/$tilde}${RST}"
   if git -C "$DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     # Branch name. Detached HEAD prints nothing, so fall back to a short SHA
     # rather than rendering empty parentheses.
@@ -261,14 +260,12 @@ if has_val "$DIR"; then
     has_val "$branch" || branch=$(git -C "$DIR" rev-parse --short HEAD 2>/dev/null)
     if has_val "$branch"; then
       sec_dir+=" ${C_BRANCH}(${branch})${RST}"
-      pane_branch="${C_BRANCH}${branch}${RST}"
     fi
 
     # Uncommitted change count (staged + unstaged + untracked)
     dirty=$(git -C "$DIR" --no-optional-locks status --porcelain 2>/dev/null | wc -l | tr -d ' ')
     if is_int "$dirty" && [ "$dirty" -gt 0 ]; then
       sec_dir+=" ${C_DIRTY}●${dirty}${RST}"
-      pane_dirty="$dirty"
     fi
   fi
 fi
@@ -324,37 +321,4 @@ for s in "$sec_dir" "$sec_time"; do
 done
 [ -n "$line2" ] && out="${out}"$'\n'"${line2}"
 
-# Inside herdr the status goes to the side pane (bin/herdr-statusline) as
-# "<heading>\t<plain value>" lines, and nothing shows under the prompt. Outside herdr
-# it stays there.
-if [ -n "${HERDR_PANE_ID:-}" ]; then
-  dir="${HERDR_STATUSLINE_DIR:-$HOME/.cache/claude-statusline}"
-  file="$dir/${HERDR_PANE_ID//[^A-Za-z0-9:_-]/_}"
-  panel=""
-  # Plain text: the pane colours headings only, so values share one colour.
-  add() {
-    local v
-    v=$(printf '%s' "$2" | sed $'s/\x1b\\[[0-9;]*m//g')
-    [ -n "$v" ] && panel+="$1"$'\t'"$v"$'\n'
-  }
-  add "Model" "$sec_model"
-  add "Account" "$sec_account"
-  add "Context left" "${sec_ctx#"${WHT}Ctx${RST} "}"
-  add "Usage left" "${sec_limits%% ${WHT}·${RST} *}"
-  [ "${sec_limits}" != "${sec_limits#* ${WHT}·${RST} }" ] && add "Usage left" "${sec_limits#* ${WHT}·${RST} }"
-  add "Voice" "${sec_voice#"${WHT}voice${RST} "}"
-  add "Directory" "$pane_dir"
-  add "Branch" "$pane_branch"
-  if [ -n "$pane_dirty" ]; then
-    [ "$pane_dirty" = 1 ] && add "Changes" "1 file not committed" || add "Changes" "$pane_dirty files not committed"
-  elif [ -n "$pane_branch" ]; then
-    add "Changes" "none"
-  fi
-  # Through a temporary file so the pane never reads half a write.
-  if mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$panel" >| "$file.tmp.$$" 2>/dev/null \
-     && mv -f "$file.tmp.$$" "$file" 2>/dev/null; then
-    exit 0
-  fi
-  rm -f "$file.tmp.$$" 2>/dev/null
-fi
 printf '%s\n' "$out"

@@ -38,10 +38,6 @@ show_ghostty() {
   kv "Cmd+Ctrl+Left"      "Fold or unfold the herdr sidebar"
   kv "Cmd+Ctrl+C"         "Next dark background colour (ghostty-bg-cycle)"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories (J/K move, d drops, q saves)"
-  kv "Cmd+Ctrl+Right"     "Claude statusline in a right pane (again closes)"
-  kv "Cmd+Ctrl+Down"      "Repositories and today's tabs in a left pane: click goes there"
-  kv "Cmd+Ctrl+Shift+Left"  "Narrow that left pane"
-  kv "Cmd+Ctrl+Shift+Right" "Widen that left pane"
   kv "Shift+Enter"        "Newline (Claude Code, etc.)"
 }
 
@@ -55,8 +51,7 @@ show_herdr() {
   kv "Cmd+Opt+T"          "New tab"
 
   group "Workspaces"
-  kv "Cmd+Opt+Up / Down"  "Move the left list's cursor up / down"
-  kv "Cmd+Opt+Enter"      "Open the tab under that cursor"
+  kv "Cmd+Opt+Up / Down"  "Previous / Next workspace"
   kv "fn+Cmd+Up / Down"   "Previous / Next workspace (Karabiner remap)"
   kv "Cmd+Opt+W"          "Close workspace"
   kv "Cmd+Opt+M"          "Mark this session: pick, type a new marker, Ctrl-D to drop one"
@@ -68,10 +63,6 @@ show_herdr() {
   kv "Cmd+Ctrl+Left"      "Fold the sidebar"
   kv "Cmd+Ctrl+C"         "Next dark background colour"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories"
-  kv "Cmd+Ctrl+Right"     "Claude statusline pane"
-  kv "Cmd+Ctrl+Down"      "Repositories and today's tabs pane"
-  kv "Cmd+Ctrl+Shift+Left"  "Narrow the left pane"
-  kv "Cmd+Ctrl+Shift+Right" "Widen the left pane"
 }
 
 show_cmux() {

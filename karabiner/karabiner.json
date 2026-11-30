@@ -12,37 +12,6 @@
             "complex_modifications": {
                 "rules": [
                     {
-                        "description": "herdr: Cmd+Opt+↑↓ で左の一覧のカーソルを動かす。herdr のコマンド起動を待たずに bin/herdr-spaces-step を直接動かして速くする（Ghostty が前面のときだけ）",
-                        "manipulators": [
-                            {
-                                "type": "basic",
-                                "from": {
-                                    "key_code": "up_arrow",
-                                    "modifiers": { "mandatory": ["command", "option"] }
-                                },
-                                "to": [
-                                    { "shell_command": "$HOME/dotfiles/bin/herdr-spaces-step prev" }
-                                ],
-                                "conditions": [
-                                    { "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }
-                                ]
-                            },
-                            {
-                                "type": "basic",
-                                "from": {
-                                    "key_code": "down_arrow",
-                                    "modifiers": { "mandatory": ["command", "option"] }
-                                },
-                                "to": [
-                                    { "shell_command": "$HOME/dotfiles/bin/herdr-spaces-step next" }
-                                ],
-                                "conditions": [
-                                    { "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }
-                                ]
-                            }
-                        ]
-                    },
-                    {
                         "description": "F1 → voice-out (今フォーカスされているターミナル画面のテキストを再生/停止トグル)",
                         "manipulators": [
                             {
