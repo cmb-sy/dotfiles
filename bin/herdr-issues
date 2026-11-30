@@ -27,7 +27,9 @@
 # sentence of the conclusion in Claude's last reply heading ("## 【完了】 結論"),
 # at most 30 columns, else the title text; "title" is the rest of the label
 # beside the issue's title; "none" leaves it empty. The tag ahead of the
-# summary is 【作業中】 while an agent of the row works, else 【指示待ち】.
+# summary is 【作業中】 while an agent of the row works, 【あなた待ち】「…」
+# while an idle pane's Claude input box holds text not yet sent (not the faint
+# suggestion Claude Code puts in an empty box), else 【指示待ち】.
 # Rows and repositories go newest first;
 # rows the user marked 🟢 always show, and the rest show only if they moved
 # today; the others collapse into one count. Tabs without a Claude
@@ -118,7 +120,14 @@ TODAY_STYLE = "1;32"
 STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
 STATUS_STYLE = {"working": "1;32", "blocked": "1;33", "waiting": "1;33", "idle": "90"}
 # The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
-TAG_STYLE = {"作業中": "1;32", "指示待ち": "90"}
+TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "指示待ち": "90"}
+# Unsent text shown in 【あなた待ち】「…」 is cut at this many columns.
+INPUT_WIDTH = 30
+# How many of a pane's last lines are read for its Claude input box.
+SCREEN_LINES = 15
+# A pane's screen comes with its escapes: SGR (colours, faint) and the rest of CSI.
+SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 # "#123" anywhere, else a word of 2-5 digits ("2386 ✅"). "1" or "debug2" is no issue.
 HASH_ISSUE = re.compile(r"#([1-9][0-9]{0,5})(?![0-9])")
@@ -478,6 +487,52 @@ def issue(key):
     return info
 
 
+def unfaint(line):
+    # The line's text without the runs drawn faint (SGR 2) and without escapes.
+    out, faint, pos = [], False, 0
+    for m in SGR.finditer(line):
+        if not faint:
+            out.append(line[pos:m.start()])
+        codes, i = (m.group(1) or "0").split(";"), 0
+        while i < len(codes):
+            if codes[i] in ("38", "48", "58"):
+                # A colour, 5;n or 2;r;g;b: that 2 or 5 is no attribute.
+                i += 3 if codes[i + 1:i + 2] == ["5"] else 5
+                continue
+            if codes[i] in ("", "0", "22"):
+                faint = False
+            elif codes[i] == "2":
+                faint = True
+            i += 1
+        pos = m.end()
+    if not faint:
+        out.append(line[pos:])
+    return CSI.sub("", "".join(out))
+
+
+def typed(pane):
+    # What the user typed into the pane's Claude input box and has not sent,
+    # or "". The box is the last "❯" line, and only right under a rule: a "❯"
+    # elsewhere is a request already sent. The suggestion Claude Code puts in
+    # an empty box is drawn faint, so faint text does not count.
+    try:
+        p = subprocess.run([HERDR, "pane", "read", pane, "--lines", str(SCREEN_LINES),
+                            "--format", "ansi"], stdin=subprocess.DEVNULL, capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if p.returncode != 0:
+        return ""
+    lines = p.stdout.split("\n")
+    shown = [CSI.sub("", l) for l in lines]
+    # The top line has nothing above it, so it is never the box.
+    at = next((i for i in range(len(shown) - 1, 0, -1) if shown[i].startswith("❯")), None)
+    if at is None or not shown[at - 1].startswith("─"):
+        return ""
+    box = unfaint(lines[at])
+    return clean(box[1:] if box.startswith("❯") else box)
+
+
 def build(t, me):
     # Fresh rows and how many went stale.
     tabs = entries("tabs", "tab", "list")
@@ -531,6 +586,7 @@ def build(t, me):
             "status": busiest(clean(text(a.get("agent_status"))) for a in crew),
             "number": number,
             "repo": repo,
+            "agents": [(text(a.get("pane_id")), clean(text(a.get("agent_status")))) for a in crew],
         })
 
     rows = []
@@ -539,15 +595,20 @@ def build(t, me):
         lead = max(group, key=lambda e: (bool(e["marker"]), e["last"] is not None, e["last"] or 0))
         known = [e["last"] for e in group if e["last"] is not None]
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
-                         status=busiest(e["status"] for e in group)))
+                         status=busiest(e["status"] for e in group),
+                         agents=[a for e in group for a in e["agents"]]))
 
     # Rows the user marked 🟢 always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
     fresh = [r for r in rows if r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
     lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
+    # Unsent text waits in an idle pane, and a row someone works on needs no look.
+    reads = sorted({pane for r in fresh if r["status"] != "working"
+                    for pane, status in r["agents"] if status == "idle" and pane})
     with ThreadPoolExecutor(max_workers=8) as pool:
-        infos = dict(zip(lookups, pool.map(issue, lookups)))
+        titles, screens = pool.map(issue, lookups), pool.map(typed, reads)
+        infos, inputs = dict(zip(lookups, titles)), dict(zip(reads, screens))
     modes = summary_modes()
     for r in fresh:
         info = infos.get((r["repo"], r["number"]))
@@ -567,7 +628,13 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
-        r["tag"], r["detail"] = "作業中" if r["status"] == "working" else "指示待ち", ""
+        unsent = next((inputs[pane] for pane, _ in r["agents"] if inputs.get(pane)), "")
+        if r["status"] == "working":
+            r["tag"], r["detail"] = "作業中", ""
+        elif unsent:
+            r["tag"], r["detail"] = "あなた待ち", "「%s」" % shorten(unsent, INPUT_WIDTH)
+        else:
+            r["tag"], r["detail"] = "指示待ち", ""
     return fresh, len(rows) - len(fresh)
 
 

@@ -27,6 +27,19 @@ case "\$1 \$2" in
   "pane get")
     if [ "\$3" = "\${FAKE_PANE_ID:-}" ]; then printf '%s' "\${FAKE_PANE:-}"; fi
     exit 0 ;;
+  "pane read")
+    # FAKE_READ: a directory with one file per pane id, the screen herdr shows
+    # for that pane; a pane without one is unknown. Text mode drops the colours.
+    f="\${FAKE_READ:-}/\$3"
+    if [ -z "\${FAKE_READ:-}" ] || [ ! -f "\$f" ]; then
+      printf '{"code":"pane_not_found","message":"pane %s not found"}\\n' "\$3"
+      exit 1
+    fi
+    case " \$* " in
+      *" --format ansi "*) cat "\$f" ;;
+      *) perl -pe 's/\\e\\[[0-9;]*m//g' "\$f" ;;
+    esac
+    exit 0 ;;
 esac
 printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"
 EOF
@@ -54,6 +67,8 @@ EOF
   export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
+  # Panes' screens (see screen); a pane without one cannot be read.
+  export FAKE_READ="$TEST_TMPDIR/screens"
   # The user's markers (herdr-mark), never the real set. 🌲 has no meaning.
   export HERDR_MARKS_FILE="$TEST_TMPDIR/marks.tsv"
   printf '%s\t%s\n' '📤' '返事待ち' '✅' '自分の分は完了・クローズ待ち' '🔥' '進行中' '🟢' 'general' '🌲' '' > "$HERDR_MARKS_FILE"
@@ -101,6 +116,21 @@ stamp() { date -r "$1" +%Y%m%d%H%M.%S; }
 
 # u <hex>: a JSON \u escape, built at run time so no raw control character sits in this file.
 u() { printf '\\u%s' "$1"; }
+
+# screen <pane_id> <text>: what herdr pane read shows for that pane. ag names
+# the pane of session sN in workspace wM "wM:psN".
+screen() { mkdir -p "$FAKE_READ"; printf '%s\n' "$2" > "$FAKE_READ/$1"; }
+
+# box <input>: the bottom of a Claude Code pane, its input box holding <input>
+# (escapes allowed): a rule, "❯" and a no-break space, the input, a rule.
+box() {
+  local rule
+  rule="$(printf '─%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
+  printf '%s\n' '⏺ 前の返答の最後の行' '' "$rule" "❯$(printf '\302\240')$1" "$rule" '  status line'
+}
+
+# faint <text>: <text> drawn faint (SGR 2), as Claude Code draws a suggestion.
+faint() { printf '\033[0m\033[2m%s\033[0m' "$1"; }
 
 # tx <session_id>: that session's transcript.
 tx() { printf '%s' "$TEST_TMPDIR/acct/projects/p/$1.jsonl"; }
@@ -445,6 +475,87 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[1;32m【作業中】\e[0m'
   printf '%s' "$output" | grep -qF $'\e[90m【指示待ち】\e[0m'
+}
+
+@test "idle のペインの入力欄に未送信の文字があれば【あなた待ち】と、その文字を 30 桁まで赤で出す" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
+  screen w1:ps1 "$(box 'PR を見てから直して')"
+  screen w1:ps2 "$(box 'とても長い依頼文がここに入っていて三十桁を超えてしまう')"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#12|idle|1分前|【あなた待ち】「PR を見てから直して」|ログイン修正 — o/a の題 12"
+  states | grep -qxF "|#13|idle|2分前|【あなた待ち】「とても長い依頼文がここに入っ…」|画面調整 — o/a の題 13"
+  run tty_once
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF $'\e[1;31m【あなた待ち】「PR を見てから直して」\e[0m'
+}
+
+@test "入力欄が空か空白だけなら【あなた待ち】にしない" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  screen w1:ps1 "$(box '')"
+  screen w1:ps2 "$(box "   $(printf '\302\240') ")"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
+  states | grep -qxF "|beta|idle|2分前|【指示待ち】"
+}
+
+@test "入力欄の薄い字は Claude の候補なので入力に数えず、色が付いただけの字は数える" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
+  screen w1:ps1 "$(box "$(faint 'Try "fix lint errors"')")"
+  screen w1:ps2 "$(box "書きかけ$(faint 'の続きの候補')")"
+  # 38;2;r;g;b picks a colour; that 2 is not faint.
+  screen w1:ps3 "$(box "$(printf '\033[0m\033[38;2;153;153;153m%s\033[0m' '色付きの入力')")"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
+  states | grep -qxF "|beta|idle|2分前|【あなた待ち】「書きかけ」"
+  states | grep -qxF "|gamma|idle|3分前|【あなた待ち】「色付きの入力」"
+}
+
+@test "罫線の直下に無い ❯ の行は入力欄と見ず、画面に残った過去の依頼を【あなた待ち】にしない" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  # A menu covers the input box; the request sent before is still on the screen.
+  screen w1:ps1 "$(printf '%s\n' '⏺ 前の返答' "❯$(printf '\302\240')前に送った依頼" '⏺ 返答' '  1. はい' '  2. いいえ')"
+  log_at s1 60
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
+}
+
+@test "ペインを読めなければ【あなた待ち】にせず、ほかの行はそのまま出す" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  # No screen for w1:ps1: herdr cannot read that pane.
+  screen w1:ps2 "$(box '送る前の文')"
+  log_at s1 60
+  log_at s2 120
+  run --separate-stderr "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  states | grep -qxF "|alpha|idle|1分前|【指示待ち】"
+  states | grep -qxF "|beta|idle|2分前|【あなた待ち】「送る前の文」"
+}
+
+@test "working のエージェントがいる行は、ほかのペインの入力欄に文字があっても【作業中】にする" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 前半'),$(tab w1:t2 '#12 後半')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra")"
+  screen w1:ps1 "$(box '送る前の文')"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#12 (2タブ)|working|1分前|【作業中】|前半 — o/a の題 12"
 }
 
 @test "title モードは返答に見出しがあっても、タブ名の残りと issue タイトルを概要にする" {
