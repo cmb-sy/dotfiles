@@ -1429,6 +1429,52 @@ two_repos() {
   [ "$(order 'alpha|beta|gamma')" = "alpha gamma " ]
 }
 
+@test "dxp の木ではカーソルが見出しとやることと次にやることを飛ばし、タブのある行で Enter を押すとそのペインへ移る" {
+  dxp_repo
+  dxp_tree
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2413)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  log_at s1 60
+  log_at s2 120
+  run board 30 120 "wait:次にやること" "cursor:#2405" key:j "cursor:#2413" key:j "cursor:#2410" key:j "cursor:#2214" \
+    key:j "cursor:#2501" key:j "cursor:#2544" key:j "cursor:#2405" key:k "cursor:#2544" key:k key:k "cursor:#2214" 'key:\r' key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps1" ]
+}
+
+@test "dxp の木でタブの無い行は選べるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
+  dxp_repo
+  dxp_tree
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  # g runs herdr-mark, which calls the herdr on PATH: a fake one notes any call.
+  mkdir -p "$TEST_TMPDIR/path"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/mark-calls"\nexit 1\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/path/herdr"
+  chmod +x "$TEST_TMPDIR/path/herdr"
+  export PATH="$TEST_TMPDIR/path:$PATH"
+  run board 30 120 "wait:次にやること" "cursor:#2405" 'key:\r' "wait:タブがありません" key:j "cursor:#2413" \
+    "gone:タブがありません" key:d key:d key:g "click:古い API を消す" "cursor:#2544" "wait:タブがありません" key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ ! -e "$TEST_TMPDIR/calls" ]
+  [ ! -e "$TEST_TMPDIR/mark-calls" ]
+  [ "$(printf '%s\n' "$output" | grep -cF 'もう一度 d')" -eq 0 ]
+}
+
+@test "一覧を描き直すたびに状態ファイルを見て、書き換わっていれば新しい札を出す" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー"}'
+  printf '{"written_at": %s, "issues": {"2214": {"label": "済み"}, "2216": {"label": "未着手"}}}\n' "$NOW" \
+    > "$TEST_TMPDIR/next-status.json"
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  run board 24 100 "wait:【相手待ち】" "exec:cp $TEST_TMPDIR/next-status.json $HERDR_ISSUES_STATUS_FILE" \
+    "wait:【未着手】" "gone:【相手待ち】" key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  printf '%s\n' "$output" | grep -qF "【済み】"
+}
+
 @test "端末では見出しを画面幅いっぱいの 1 色の帯にし、上を 1 行空ける" {
   state "$(ws w1 🤖app),$(ws w2 🔥lib)" "$(tab w1:t1 alpha),$(tab w2:t1 beta)" \
     "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2)"

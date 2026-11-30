@@ -4,7 +4,8 @@
 # (herdr-mark) with its meaning, the last activity, a tag saying whose move it
 # is and a summary. Enter on the cursor row, or a click on any row, focuses
 # the pane that decided its tag (the working one, else the one holding unsent
-# text, else the newest of the row's tab), or that tab if herdr cannot.
+# text, else the newest of the row's tab), or that tab if herdr cannot; a
+# dxp issue without a tab only says タブがありません on the top line.
 #
 #   herdr-issues          redraw every 5 s; up/down or j/k move the cursor;
 #                         g puts 🟢 on the cursor row's tab or takes it off;
@@ -42,6 +43,8 @@
 # issues outside the priorities, then the sync's next steps. Every issue in the
 # file is a row, a tab on it or not, and the heading says "（同期 n 時間前）"
 # once the file is over an hour old. Without the file the rows stay flat.
+# Every redraw looks at the file and reads it again once it changed, so each
+# sync shows without restarting the board.
 # Rows and repositories go newest first, except that flat rows of Resily/dxp
 # go by tag (あなた待ち, 作業中, 相手待ち, 優先待ち, 未着手, 指示待ち, 済み),
 # newest first within a tag;
@@ -174,6 +177,7 @@ BIDI = {chr(c) for c in (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(
 EMOJI_PARTS = {chr(c) for c in (0x200D, 0x20E3, 0xFE0E, 0xFE0F)}
 
 REFRESH = 5
+NOTICE_FOR = 3
 # SGR mouse reports (ESC [ < button ; column ; row, then M or m); up and down
 # arrows in any form a terminal sends them, modifiers included (ESC [ A,
 # ESC [ 1 ; 9 A, ESC O A); other escapes; single keys.
@@ -604,12 +608,33 @@ def parent_ref(v):
     return v if isinstance(v, str) and re.fullmatch(r"[1-9][0-9]*", v) else None
 
 
+status_cache = {}
+
+
 def dxp_status(t):
     # The dxp sync's state file, or None when it is missing or malformed:
     # {"issues": {number: {"tag", "detail", "title", "parent", "pr"}},
     #  "groups": [{"priority", "parent", "name", "suffix"}], "next": [line],
     #  "note": "（同期 n 時間前）" once the file is older than STALE_AFTER}.
-    # A malformed issue or group is skipped, a field of the wrong shape is empty.
+    # Every redraw looks at the file, and reads it again only once it changed.
+    try:
+        st = os.stat(STATUS_FILE)
+    except OSError:
+        return None
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    if status_cache.get("stamp") != stamp:
+        status_cache.update(stamp=stamp, data=read_status())
+    data = status_cache["data"]
+    if data is None:
+        return None
+    age = t - data["written"]
+    return dict(data, note="（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else "")
+
+
+def read_status():
+    # The state file parsed as dxp_status gives it, with "written" for its
+    # time and no note. A malformed issue or group is skipped, a field of the
+    # wrong shape is empty.
     try:
         with open(STATUS_FILE, encoding="utf-8") as f:
             data = json.load(f)
@@ -620,9 +645,7 @@ def dxp_status(t):
     if isinstance(written, bool) or not isinstance(written, (int, float)) \
             or not math.isfinite(written) or not isinstance(issues, dict):
         return None
-    age = t - written
-    out = {"issues": {}, "groups": [], "next": [],
-           "note": "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""}
+    out = {"issues": {}, "groups": [], "next": [], "written": written}
     for key, entry in issues.items():
         if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
                 or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
@@ -1054,7 +1077,7 @@ SHOW = {"all": os.environ.get("HERDR_ISSUES_ALL") == "1"}
 RELOAD = {"now": False}
 
 
-def draw(data, size, chosen, armed=False):
+def draw(data, size, chosen, armed=False, notice=None):
     # Paint one frame from the top left. `chosen` is the cursor's (tab id, index):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
@@ -1063,7 +1086,8 @@ def draw(data, size, chosen, armed=False):
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
-    screen = [([("issue 一覧", "1;4")] + (warn if armed else [(note, "90")]), None), ([], None)]
+    top = warn if armed else [("  " + notice, "1;33")] if notice else [(note, "90")]
+    screen = [([("issue 一覧", "1;4")] + top, None), ([], None)]
     if error is not None:
         screen.append(([("herdr の状態を読めません: %s" % error, "31")], None))
     else:
@@ -1137,13 +1161,23 @@ def read_input(buf):
     return stop, events, rest
 
 
-def focus(tab, board):
+def row_of(key, board):
+    # The board's row with that key (its tab id, or "#<number>" without a tab).
+    return next((r for r in (board[1] if board else []) if r.get("key") == key), None)
+
+
+def focus(key, board):
     # The pane behind the row's tag through herdr's agent focus; the row's tab
-    # when there is no pane or herdr cannot focus it.
-    rows = board[1] if board else []
-    pane = next((r.get("pane") for r in rows if r.get("tab") == tab), "")
-    if not (pane and herdr_call("agent", "focus", pane, timeout=5)):
-        herdr_call("tab", "focus", tab, timeout=5)
+    # when there is no pane or herdr cannot focus it. A row without a tab has
+    # nowhere to go: the notice that says so, else None.
+    r = row_of(key, board)
+    if r is None:
+        return None
+    if not r["tab"]:
+        return "タブがありません"
+    if not (r["pane"] and herdr_call("agent", "focus", r["pane"], timeout=5)):
+        herdr_call("tab", "focus", r["tab"], timeout=5)
+    return None
 
 
 BOARD = "📋 issue 一覧"
@@ -1202,14 +1236,15 @@ def jump(script):
 GREEN = "🟢"
 
 
-def toggle_green(tab, board):
+def toggle_green(key, board):
     # g puts 🟢 on the cursor row's tab, or takes it off if it is there.
-    rows = board[1] if board else []
-    marker = next((r.get("marker", "") for r in rows if r.get("tab") == tab), "")
-    args = ["off"] if marker.startswith(GREEN) else ["set", GREEN]
+    r = row_of(key, board)
+    if not (r and r["tab"]):
+        return
+    args = ["off"] if r["marker"].startswith(GREEN) else ["set", GREEN]
     try:
         subprocess.run([os.path.join(os.path.dirname(sys.argv[-1]), "herdr-mark"), *args],
-                       env={**os.environ, "HERDR_MARK_TAB": tab}, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "HERDR_MARK_TAB": r["tab"]}, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     except (OSError, subprocess.SubprocessError):
         pass
@@ -1255,13 +1290,17 @@ def live():
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
         source, born = sys.argv[2], os.stat(sys.argv[2]).st_mtime
+        # A short notice on the top line, gone after NOTICE_FOR seconds or at the next key.
+        notice, until = None, 0
         while True:
             if fresh.is_set():
                 fresh.clear()
                 board, dirty = latest[0], True
+            if notice and time.time() > until:
+                notice, dirty = None, True
             if dirty or os.get_terminal_size() != size:
                 size = os.get_terminal_size()
-                hits, order, chosen = draw(board, size, chosen, armed is not None)
+                hits, order, chosen = draw(board, size, chosen, armed is not None, notice)
                 dirty = False
             ready, _, _ = select.select([fd], [], [], 0.1)
             if not ready:
@@ -1277,13 +1316,17 @@ def live():
                 return 0
             stop, events, pending = read_input(pending + data)
             for event in events:
+                notice = None
                 if event[0] == "delete" and chosen[0]:
-                    if armed == chosen[0]:
-                        herdr_call("tab", "close", armed)
-                        armed = None
-                        wake.set()
-                    else:
-                        armed = chosen[0]
+                    row = row_of(chosen[0], board)
+                    # A row without a tab has nothing to close.
+                    if row and row["tab"]:
+                        if armed == chosen[0]:
+                            herdr_call("tab", "close", row["tab"])
+                            armed = None
+                            wake.set()
+                        else:
+                            armed = chosen[0]
                     dirty = True
                     continue
                 # Any other key or click calls the close off.
@@ -1298,11 +1341,11 @@ def live():
                     SHOW["all"] = not SHOW["all"]
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
-                    focus(chosen[0], board)
+                    notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
                 elif event[0] == "click" and event[1] in hits:
-                    tab = hits[event[1]]
-                    focus(tab, board)
-                    chosen = (tab, order.index(tab))
+                    key = hits[event[1]]
+                    notice, until = focus(key, board), time.time() + NOTICE_FOR
+                    chosen = (key, order.index(key))
                 # Repaint now from the rows in hand; a fetch waits for the timer.
                 dirty = True
             if stop:
