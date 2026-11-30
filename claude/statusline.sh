@@ -19,7 +19,7 @@ C_EFFORT=$'\e[1;38;5;220m'    # Gold          - reasoning effort level
 C_VOICE=$'\e[38;5;177m'       # Soft magenta  - Handy voice input mode
 C_ACCOUNT=$'\e[38;5;209m'     # Coral         - active Claude account
 
-SEP=" ${WHT}│${RST} "
+SEP=" ${WHT}·${RST} "
 
 # ==============================================================================
 # Helpers
@@ -300,25 +300,19 @@ if [ -s "$HANDY_SETTINGS" ]; then
 fi
 
 # ==============================================================================
-# [7] Assemble sections with separator and output. The clock is rendered
-# inline as the final section rather than right-aligned — a prior right-pad-
-# to-terminal-width approach undercounted the clock emoji's display width
-# (wc -m counts it as 1 column, terminals render it as 2), so the line ran
-# past the real width and Claude Code's UI clipped the clock off entirely.
+# [7] Assemble: what is left (context, 5h, 7d) on the first line, everything
+# else on the second, sections parted by " · ".
 # ==============================================================================
 
-sec_time="${WHT}🕐 $(date +%H:%M)${RST}"
-
-out=""
-for s in "$sec_model" "$sec_account" "$sec_ctx" "$sec_limits" "$sec_voice"; do
-  [ -n "$s" ] && out="${out:+${out}${SEP}}${s}"
+line1=""
+for s in "$sec_ctx" "$sec_limits"; do
+  [ -n "$s" ] && line1="${line1:+${line1}${SEP}}${s}"
 done
-
-# Line 2: dir, then time last.
 line2=""
-for s in "$sec_dir" "$sec_time"; do
+for s in "$sec_model" "$sec_account" "$sec_voice" "$sec_dir"; do
   [ -n "$s" ] && line2="${line2:+${line2}${SEP}}${s}"
 done
-[ -n "$line2" ] && out="${out}"$'\n'"${line2}"
+out="$line1"
+[ -n "$line2" ] && out="${out:+${out}$'\n'}${line2}"
 
 printf '%s\n' "$out"
