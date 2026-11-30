@@ -7,8 +7,6 @@ previous_tab = "shift+f11"      # Cmd+Shift+[
 next_tab = "shift+f12"          # Cmd+Shift+]
 new_tab = "ctrl+f10"            # Cmd+Opt+T
 close_workspace = "shift+f10"   # Cmd+Opt+W
-previous_workspace = "ctrl+f11" # Cmd+Opt+Up
-next_workspace = "ctrl+f12"     # Cmd+Opt+Down
 toggle_sidebar = "ctrl+shift+f9" # Cmd+Ctrl+Left
 
 # lazygit in a throwaway pane: opens on Cmd+Ctrl+G, closes when lazygit exits.
@@ -99,3 +97,26 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-statusline toggle"'
 key = "alt+shift+f8"            # Cmd+Ctrl+Down
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces toggle"'
+
+# Cmd+Opt+Up/Down step through Claude tabs in the left list's order (the issue
+# board's repository order), taking the list pane along (bin/herdr-spaces).
+[[keys.command]]
+key = "ctrl+f11"                # Cmd+Opt+Up
+type = "pane"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces prev"'
+
+[[keys.command]]
+key = "ctrl+f12"                # Cmd+Opt+Down
+type = "pane"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces next"'
+
+# The left list pane one step narrower or wider; it keeps that width as it moves.
+[[keys.command]]
+key = "ctrl+shift+f8"           # Cmd+Ctrl+Shift+Left
+type = "pane"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces narrower"'
+
+[[keys.command]]
+key = "ctrl+alt+f8"             # Cmd+Ctrl+Shift+Right
+type = "pane"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-spaces wider"'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# bin/herdr-spaces: today's spaces in a pane on the left (Cmd+Ctrl+Down).
+# bin/herdr-spaces: repositories and today's tabs in a pane on the left (Cmd+Ctrl+Down).
 
 load "helpers/common"
 
@@ -7,6 +7,7 @@ setup() {
   make_tmpdir
   CMD="$REPO_DIR/bin/herdr-spaces"
   export HERDR_BIN="$TEST_TMPDIR/herdr" HERDR_PANE_ID="w1:pk" HERDR_SPACES_SELF="/x/herdr-spaces"
+  export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
   export HERDR_SPACES_ROOTS="$TEST_TMPDIR/acct"
   # 2026-01-15 12:00 local.
   NOW=$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-01-15 12:00:00" +%s)
@@ -41,14 +42,16 @@ said() {
     "$(date -u -r $((NOW - $2)) +%Y-%m-%dT%H:%M:%S.000Z)" >> "$TEST_TMPDIR/acct/projects/p/$1.jsonl"
 }
 
-# ag <session> <tab id>, tab <tab id> <label> <state>
+# ag <session> <tab id>
 ag() { printf '{"agent_session":{"value":"%s"},"tab_id":"%s","workspace_id":"%s"}' "$1" "$2" "${2%%:*}"; }
-tab() { printf '{"tab_id":"%s","workspace_id":"%s","label":"%s","agent_status":"%s"}' "$1" "${1%%:*}" "$2" "$3"; }
+# tab <tab id> <label> <state> [number] [focused]
+tab() { printf '{"tab_id":"%s","workspace_id":"%s","label":"%s","agent_status":"%s","number":%s,"focused":%s}' "$1" "${1%%:*}" "$2" "$3" "${4:-1}" "${5:-false}"; }
 
 @test "toggle: agent のペインの右に分けてから入れ替え、左に開いて名前を付ける" {
   panes "$(pane w1:p1)" "$(pane w1:p2 '' claude)" "$(pane w1:pk)"
   run "$CMD" toggle
   [ "$status" -eq 0 ]
+  # No layout to size from: a fifth of the pane.
   grep -qxF "pane split w1:p2 --direction right --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
   grep -qxF "pane swap --source-pane w1:p9 --target-pane w1:p2" "$TEST_TMPDIR/calls"
   grep -qxF "pane rename w1:p9 spaces" "$TEST_TMPDIR/calls"
@@ -105,43 +108,69 @@ sys.stdout.write(out.decode())' "$CMD" "$@"
   plain="$(printf '%s' "$output" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\r')"
 }
 
-@test "panel: 今日動いた space を新しい順に見出しにし、その下に今日のタブを状態つきで並べる" {
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"🤖alpha"},{"workspace_id":"w2","label":"beta"}]}}'
-  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 '🔥修正 A' idle),$(tab w1:t2 old idle),$(tab w2:t1 '作業 B' working)]}}"
-  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w2:t1)]}}"
-  said s1 3600
-  said s2 $((13 * 3600))
+@test "panel: リポジトリは issue 一覧と同じ固定の順で全部出し、その下に今日のタブだけを絵文字なしで herdr の順に並べ、今いるタブにカーソルを置く" {
+  printf '%s\n' beta alpha > "$HERDR_ISSUES_ORDER"
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"🤖alpha","number":1},{"workspace_id":"w2","label":"beta","number":2},{"workspace_id":"w3","label":"gamma","number":3},{"workspace_id":"w4","label":"delta","number":4},{"workspace_id":"w9","label":"📋 issue 一覧","number":9}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t2 '🔥修正 A' idle 2),$(tab w1:t1 '先' idle 1 true),$(tab w2:t1 '作業 B' working),$(tab w3:t1 gone idle),$(tab w4:t1 '📤old' idle),$(tab w9:t1 board idle)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2),$(ag s3 w2:t1),$(ag s4 w4:t1),$(ag s9 w9:t1)]}}"
+  said s1 60
+  said s2 600
   said s3 120
+  # s4: yesterday only, so its tab stays out while its repository stays in.
+  said s4 $((13 * 3600))
   panel_run
-  rows="$(printf '%s\n' "$plain" | grep -v '^ *│ *$' | grep -E 'alpha|beta|修正|作業|old' | sed -E 's/ +│$//; s/ +/ /g; s/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/*/' | tr '\n' '|')"
-  # Newest first; tab names keep their marker emoji; no times.
-  [ "$rows" = " beta| * 作業 B| alpha| ○ 🔥修正 A|" ]
-  # A line down the right edge only.
+  rows="$(printf '%s\n' "$plain" | grep -E 'alpha|beta|gamma|delta|修正|作業|先|gone|board|old' | sed -E 's/ *│$//; s/ +/ /g; s/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/*/' | tr '\n' '|')"
+  # Fixed order from the file, then the rest; tabs by number without markers;
+  # delta shows with no tab (nothing today); no tab without an agent; no board.
+  [ "$rows" = " beta| * 作業 B| alpha| ○ 先| ○ 修正 A| delta|" ]
+  # The tab in view carries the cursor.
+  printf '%s' "$output" | grep -qF $'\e[1;7m ○ 先'
   [ "$(printf '%s\n' "$plain" | grep -c '│$')" -ge 5 ]
-  [ "$(printf '%s' "$output" | grep -c -e '╭' -e '╰')" -eq 0 ]
 }
 
-@test "panel: j と Enter で次のタブへ移り、クリックしたタブへも移り、一覧もついていく" {
+@test "panel: クリックしたタブへ移り、一覧もついていく" {
   export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"}]}}'
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha"}]}}'
-  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle),$(tab w1:t2 two idle)]}}"
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
   export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
   said s1 60
   said s2 120
   # Rows: 1 heading, 2 one, 3 two.
-  panel_run 'j' '\r' '\x1b[<0;5;2M'
-  [ "$(grep '^tab focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "tab focus w1:t2|tab focus w1:t1|" ]
-  # Focus ends on the Claude pane right of the list.
-  grep -qxF "pane focus --direction right --pane w1:pm" "$TEST_TMPDIR/calls"
-  # The pane goes along: moved beside the agent pane, then swapped to its left.
+  panel_run '\x1b[<0;5;3M'
+  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
   grep -qxF "pane move w1:pk --tab w1:t2 --split right --target-pane w1:p2 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
-  # herdr renames a moved pane; the swap and the next move use the new id.
+  # herdr renames a moved pane; the swap uses the new id.
   grep -qxF "pane swap --source-pane w1:pm --target-pane w1:p2" "$TEST_TMPDIR/calls"
-  grep -qxF "pane move w1:pm --tab w1:t1 --split right --target-pane w1:p1 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
+  grep -qxF "pane focus --direction right --pane w1:pm" "$TEST_TMPDIR/calls"
 }
 
-@test "panel: 今日動いたものが無ければそう出す" {
+@test "next / prev: 一覧の順で次と前のタブへ移り、端で反対へ回り、このタブの一覧も連れていく" {
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"}]}}'
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"alpha","number":1}]}}'
+  export FAKE_TABS="{\"result\":{\"tabs\":[$(tab w1:t1 one idle 1 true),$(tab w1:t2 two idle 2)]}}"
+  export FAKE_AGENTS="{\"result\":{\"agents\":[$(ag s1 w1:t1),$(ag s2 w1:t2)]}}"
+  said s1 60
+  said s2 120
+  run "$CMD" next
+  [ "$status" -eq 0 ]
+  grep -qxF "pane move w1:pl --tab w1:t2 --split right --target-pane w1:p2 --ratio 0.2 --no-focus" "$TEST_TMPDIR/calls"
+  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
+  rm "$TEST_TMPDIR/calls"
+  # Before the first tab comes the last.
+  run "$CMD" prev
+  grep -qxF "tab focus w1:t2" "$TEST_TMPDIR/calls"
+}
+
+@test "panel: Claude のタブが無ければそう出す" {
   export FAKE_WS='{"result":{"workspaces":[]}}' FAKE_AGENTS='{"result":{"agents":[]}}' FAKE_TABS='{"result":{"tabs":[]}}'
   panel_run
-  printf '%s' "$plain" | grep -qF "Nothing ran today"
+  printf '%s' "$plain" | grep -qF "No Claude tabs"
+}
+
+@test "wider / narrower: このタブの一覧のペインを右と左へ 1 段ずつ広げ・狭める" {
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t1","workspace_id":"w1","agent":"claude"},{"pane_id":"w1:pl","tab_id":"w1:t1","workspace_id":"w1","label":"spaces"}]}}'
+  run "$CMD" wider
+  [ "$status" -eq 0 ]
+  run "$CMD" narrower
+  [ "$(grep '^pane resize' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "pane resize --direction right --amount 0.02 --pane w1:pl|pane resize --direction left --amount 0.02 --pane w1:pl|" ]
 }

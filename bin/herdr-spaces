@@ -1,18 +1,23 @@
 #!/usr/bin/env -S python3 -I
-"""Today's herdr spaces in a pane on the left of the agent pane.
+"""Claude tabs by repository in a pane on the left of the agent pane.
 
   herdr-spaces toggle        open the pane left of this tab's agent pane, or
                              close it when the tab has one (Cmd+Ctrl+Down)
-  herdr-spaces panel <pane>  list the spaces a Claude agent worked in today,
-                             newest first, each over its tabs from today with
-                             their state; up/down or j/k choose a tab, Enter
-                             or a click goes there, q closes
+  herdr-spaces next | prev   go to the tab after or before this one in the
+                             list (Cmd+Opt+Down/Up), taking the list along
+  herdr-spaces wider | narrower
+                             widen or narrow this tab's list (Cmd+Ctrl+Shift+
+                             Right/Left); it keeps that width as it moves
+  herdr-spaces panel <pane>  every repository with a Claude tab, in the issue
+                             board's fixed order, over the tabs an agent said
+                             something in today, with their state, without
+                             marker emoji; the cursor marks the tab in view; a
+                             click or Enter goes to a tab, q closes
 
-A space counts as worked in today when one of its agents' transcripts
-(<root>/projects/*/<session>.jsonl) changed since midnight. The pane carries
-the label "spaces", which is how toggle finds it.
-Overrides: HERDR_BIN, HERDR_PANE_ID (the pane toggle runs in),
+The pane carries the label "spaces", which is how toggle and next/prev find
+it. Overrides: HERDR_BIN, HERDR_PANE_ID (the pane the command runs in),
 HERDR_SPACES_SELF (the command a new pane runs; default this file),
+HERDR_ISSUES_ORDER (the repository order shared with herdr-issues),
 HERDR_SPACES_ROOTS (colon-separated dirs holding projects/), HERDR_SPACES_NOW
 (epoch seconds).
 """
@@ -23,9 +28,28 @@ HOME = os.path.expanduser("~")
 ROOTS = [r for r in (os.environ.get("HERDR_SPACES_ROOTS")
                      or HOME + "/.claude-private:" + HOME + "/.claude-work").split(":") if r]
 LABEL = "spaces"
-# The new pane is split off to the right with this share of the width, then
-# swapped to the left of the agent pane.
-RATIO = "0.2"
+# The list is this many columns wide: herdr takes a share of the split pane,
+# worked out from its width.
+WIDTH = 26
+# One press of the resize keys, as a share of the tab's width.
+STEP = "0.02"
+
+
+def pane_width(pid):
+    try:
+        panes = herdr("pane", "layout", "--pane", pid).get("layout", {}).get("panes") or []
+        return next(p["rect"]["width"] for p in panes if text(p.get("pane_id")) == pid)
+    except (HerdrError, StopIteration, KeyError, TypeError):
+        return None
+
+
+def ratio(pid, want=WIDTH):
+    # The share of pane `pid` that leaves the list `want` columns wide.
+    total = pane_width(pid)
+    if not total:
+        return "0.2"
+    # One column more: herdr rounds the split down.
+    return "%.4f" % max(0.05, min(0.5, (want + 1) / total))
 REFRESH = 2.0
 HEADING = "1;34"
 BORDER = "90"
@@ -85,7 +109,7 @@ def toggle():
         if target is None:
             return 0
         pid = text(target.get("pane_id"))
-        new = text((herdr("pane", "split", pid, "--direction", "right", "--ratio", RATIO,
+        new = text((herdr("pane", "split", pid, "--direction", "right", "--ratio", ratio(pid),
                           "--no-focus").get("pane") or {}).get("pane_id"))
         if not new:
             raise HerdrError("split gave no pane")
@@ -98,81 +122,6 @@ def toggle():
         print("herdr-spaces: %s" % e, file=sys.stderr)
         return 1
     return 0
-
-
-def now():
-    try:
-        return float(os.environ.get("HERDR_SPACES_NOW") or time.time())
-    except ValueError:
-        return time.time()
-
-
-STAMP = re.compile(rb'"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z"')
-# How far back from the end of a transcript to look for its last timestamp.
-TAIL = 256 << 10
-
-
-def stamp(path):
-    # The newest record time in a transcript (epoch), or None. The file's mtime
-    # is not used: it moves when nothing was said.
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            f.seek(max(f.tell() - TAIL, 0))
-            found = STAMP.findall(f.read())
-    except OSError:
-        return None
-    if not found:
-        return None
-    try:
-        return max(calendar.timegm(time.strptime(x.decode(), "%Y-%m-%dT%H:%M:%S")) for x in found)
-    except ValueError:
-        return None
-
-
-def last_activity(sessions):
-    # {session id: newest record time} across every root.
-    found = {}
-    for root in ROOTS:
-        for sid in sessions:
-            for path in glob.glob(os.path.join(root, "projects", "*", glob.escape(sid) + ".jsonl")):
-                at = stamp(path)
-                if at is not None:
-                    found[sid] = max(found.get(sid, 0), at)
-    return found
-
-
-def spaces():
-    # [(space label, last activity, [(tab id, tab name, state, last activity)])]
-    # for the spaces and tabs an agent worked in today, newest first.
-    t = now()
-    midnight = time.mktime(time.localtime(t)[:3] + (0, 0, 0, 0, 0, -1))
-    agents = herdr("agent", "list").get("agents") or []
-    sid = lambda a: text((a.get("agent_session") or {}).get("value"))
-    seen = last_activity({sid(a) for a in agents} - {""})
-    tabs_at = {}
-    for a in agents:
-        at = seen.get(sid(a))
-        if at is not None and at >= midnight:
-            tid = text(a.get("tab_id"))
-            tabs_at[tid] = max(tabs_at.get(tid, 0), at)
-    names = {text(w.get("workspace_id")): re.sub(r"^\W+", "", clean(text(w.get("label"))))
-             for w in herdr("workspace", "list").get("workspaces") or []}
-    groups = {}
-    for tab in herdr("tab", "list").get("tabs") or []:
-        tid = text(tab.get("tab_id"))
-        if tid not in tabs_at:
-            continue
-        # The tab name with its marker emoji, as herdr shows it.
-        name = clean(text(tab.get("label"))).strip() or tid
-        state = text(tab.get("agent_status"))
-        groups.setdefault(text(tab.get("workspace_id")), []).append((tid, name, state, tabs_at[tid]))
-    out = []
-    for wid, tabs in groups.items():
-        tabs.sort(key=lambda x: -x[3])
-        out.append((names.get(wid) or wid, tabs[0][3], tabs))
-    out.sort(key=lambda x: -x[1])
-    return out
 
 
 def width(s):
@@ -189,12 +138,110 @@ def cut(s, n):
     return out
 
 
+STAMP = re.compile(rb'"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z"')
+# How far back from the end of a transcript to look for its last timestamp.
+TAIL = 256 << 10
+
+
+def now():
+    try:
+        return float(os.environ.get("HERDR_SPACES_NOW") or time.time())
+    except ValueError:
+        return time.time()
+
+
+def stamp(path):
+    # The newest record time in a transcript (epoch), or None. The file's mtime
+    # is not used: it moves when nothing was said.
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(f.tell() - TAIL, 0))
+            found = STAMP.findall(f.read())
+    except OSError:
+        return None
+    try:
+        return max(calendar.timegm(time.strptime(x.decode(), "%Y-%m-%dT%H:%M:%S")) for x in found) \
+            if found else None
+    except ValueError:
+        return None
+
+
+def said_today(sessions):
+    # The sessions whose transcript has a record from today.
+    t = now()
+    midnight = time.mktime(time.localtime(t)[:3] + (0, 0, 0, 0, 0, -1))
+    out = set()
+    for root in ROOTS:
+        for sid in sessions:
+            for path in glob.glob(os.path.join(root, "projects", "*", glob.escape(sid) + ".jsonl")):
+                at = stamp(path)
+                if at is not None and at >= midnight:
+                    out.add(sid)
+    return out
+
+
+def plain_name(label):
+    # A tab name without its marker emoji.
+    kept = "".join(c for c in clean(label) if unicodedata.category(c) not in ("So", "Sk", "Cf")
+                   and not 0xFE00 <= ord(c) <= 0xFE0F)
+    return re.sub(r"\s+", " ", kept).strip()
+
+
+# Repository names, one per line, in the order the issue board uses.
+ORDER = os.environ.get("HERDR_ISSUES_ORDER") or os.path.join(
+    HOME, ".config", "dotfiles-local", "herdr-issues-order")
+BOARD = "issue 一覧"
+
+
+def fixed_order():
+    try:
+        with open(ORDER, encoding="utf-8", errors="replace") as f:
+            names = [l.strip() for l in f if l.strip() and not l.strip().startswith("#")]
+    except OSError:
+        return {}
+    return {n: i for i, n in reversed(list(enumerate(names)))}
+
+
+def spaces():
+    # ([(repository, None, [(tab id, tab name, state, None)])], focused tab id):
+    # every repository with a Claude tab, in the issue board's fixed order, its
+    # tabs in herdr's order. Nothing moves as work comes and goes.
+    agents = herdr("agent", "list").get("agents") or []
+    sid = lambda a: text((a.get("agent_session") or {}).get("value"))
+    with_agent = {text(a.get("tab_id")) for a in agents}
+    today = said_today({sid(a) for a in agents} - {""})
+    worked = {text(a.get("tab_id")) for a in agents if sid(a) in today}
+    workspaces = herdr("workspace", "list").get("workspaces") or []
+    names = {text(w.get("workspace_id")): re.sub(r"^\W+", "", clean(text(w.get("label"))))
+             for w in workspaces}
+    number = {text(w.get("workspace_id")): w.get("number") or 0 for w in workspaces}
+    groups, focused = {}, ""
+    for tab in herdr("tab", "list").get("tabs") or []:
+        tid, wid = text(tab.get("tab_id")), text(tab.get("workspace_id"))
+        if tab.get("focused"):
+            focused = tid
+        if tid not in with_agent or names.get(wid) == BOARD:
+            continue
+        group = groups.setdefault(names.get(wid) or wid, [])
+        # Every repository stays listed; only today's tabs go under it.
+        if tid in worked:
+            group.append(((number.get(wid, 0), tab.get("number") or 0),
+                          (tid, plain_name(text(tab.get("label"))) or tid, text(tab.get("agent_status")), None)))
+        else:
+            group.append(((number.get(wid, 0), 1 << 30), None))
+    order = fixed_order()
+    keys = sorted(groups, key=lambda n: ((0, order[n]) if n in order
+                                        else (1, min(k for k, _ in groups[n]))))
+    return [(n, None, [t for _, t in sorted(groups[n], key=lambda x: x[0]) if t]) for n in keys], focused
+
+
 SPACE = "1;34"
 # While a tab's agent works its mark spins, as Claude Code's own does.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-def rows(found, chosen, room, t, tick=0):
+def rows(found, chosen, room, tick=0):
     # (display rows, {row index: tab index}): each space as a heading over its
     # tabs; a tab row is its state mark and name, the cursor row reversed.
     out, hits, n = [], {}, 0
@@ -211,12 +258,13 @@ def rows(found, chosen, room, t, tick=0):
             else:
                 out.append(" \x1b[%sm%s\x1b[0m %s" % (STATE_STYLE.get(state, "90"), mark, name))
             n += 1
-    return (out or ["\x1b[90mNothing ran today\x1b[0m"]), hits
+    return (out or ["\x1b[90mNo Claude tabs\x1b[0m"]), hits
 
 
 def edged(body, cols, height):
-    # One line down the right edge, parting the pane from the conversation.
-    inner = cols - 1
+    # One line down the right side, parting the pane from the conversation. It
+    # sits one column in: a glyph in the very last column can go unpainted.
+    inner = cols - 2
     body = body[:height] + [""] * max(height - len(body), 0)
     return [" " + r + " " * max(inner - 1 - width(ESC.sub("", r)), 0) +
             "\x1b[%sm│\x1b[0m" % BORDER for r in body]
@@ -227,10 +275,10 @@ def edged(body, cols, height):
 ME = {"id": os.environ.get("HERDR_PANE_ID") or ""}
 
 
-def follow(tab):
-    # Go to the tab and take this pane along, left of its agent pane, so the
-    # list stays in view; a tab with its own list keeps that one instead.
-    me = ME["id"]
+def follow(tab, me=None):
+    # Go to the tab and take this list pane along, left of its agent pane, so
+    # the list stays in view; a tab with its own list keeps that one instead.
+    me = ME["id"] if me is None else me
     try:
         ws = tab.split(":")[0]
         panes = [p for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
@@ -238,8 +286,9 @@ def follow(tab):
         target = next((p for p in panes if p.get("agent")), panes[0] if panes else None)
         if me and target and not any(text(p.get("label")) == LABEL for p in panes):
             pid = text(target.get("pane_id"))
+            # The list keeps the width it has, whatever the new tab's size.
             moved = herdr("pane", "move", me, "--tab", tab, "--split", "right", "--target-pane", pid,
-                          "--ratio", RATIO, "--no-focus")
+                          "--ratio", ratio(pid, pane_width(me) or WIDTH), "--no-focus")
             me = ME["id"] = text(((moved.get("move_result") or {}).get("pane") or {}).get("pane_id")) or me
             herdr("pane", "swap", "--source-pane", me, "--target-pane", pid)
         herdr("tab", "focus", tab)
@@ -249,6 +298,49 @@ def follow(tab):
             herdr("pane", "focus", "--direction", "right", "--pane", me)
     except HerdrError:
         pass
+
+
+def resize(by):
+    # Cmd+Ctrl+Shift+Left/Right: this tab's list one step narrower or wider.
+    me = os.environ.get("HERDR_PANE_ID") or ""
+    try:
+        here = herdr("pane", "get", me).get("pane") or {} if me else {}
+        tab = text(here.get("tab_id"))
+        panes = herdr("pane", "list", "--workspace", tab.split(":")[0]).get("panes") or [] if tab else []
+        mine = next((text(p.get("pane_id")) for p in panes
+                     if text(p.get("tab_id")) == tab and text(p.get("label")) == LABEL), "")
+        if mine:
+            herdr("pane", "resize", "--direction", "right" if by > 0 else "left",
+                  "--amount", STEP, "--pane", mine)
+    except HerdrError as e:
+        print("herdr-spaces: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def step(by):
+    # Cmd+Opt+Up/Down: the tab before or after this one in the list, taking
+    # this tab's list pane along when it has one.
+    me = os.environ.get("HERDR_PANE_ID") or ""
+    try:
+        here = herdr("pane", "get", me).get("pane") or {} if me else {}
+        found, focused = spaces()
+    except HerdrError as e:
+        print("herdr-spaces: %s" % e, file=sys.stderr)
+        return 1
+    ids = [t[0] for _, _, group in found for t in group]
+    if not ids:
+        return 0
+    tab = text(here.get("tab_id")) or focused
+    nxt = ids[(ids.index(tab) + by) % len(ids)] if tab in ids else ids[0]
+    try:
+        panes = herdr("pane", "list", "--workspace", tab.split(":")[0]).get("panes") or [] if tab else []
+    except HerdrError:
+        panes = []
+    mine = next((text(p.get("pane_id")) for p in panes
+                 if text(p.get("tab_id")) == tab and text(p.get("label")) == LABEL), "")
+    follow(nxt, mine)
+    return 0
 
 
 def panel(pid):
@@ -264,15 +356,19 @@ def panel(pid):
         while True:
             if time.time() >= due:
                 try:
-                    found = spaces()
+                    found, focused = spaces()
                 except HerdrError:
-                    found = []
+                    found, focused = [], ""
+                ids = [t[0] for _, _, group in found for t in group]
+                # The cursor marks the tab in view.
+                if focused in ids:
+                    chosen = ids.index(focused)
                 due = time.time() + REFRESH
             tabs = [tab for _, _, group in found for tab in group]
             chosen = min(chosen, max(len(tabs) - 1, 0))
             size = os.get_terminal_size()
             tick += 1
-            body, hits = rows(found, chosen, size.columns - 3, now(), tick)
+            body, hits = rows(found, chosen, size.columns - 4, tick)
             frame = edged(body, size.columns, size.lines)
             if (frame, size) != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
@@ -314,9 +410,13 @@ def panel(pid):
 def main(argv):
     if argv == ["toggle"]:
         return toggle()
+    if argv in (["wider"], ["narrower"]):
+        return resize(1 if argv == ["wider"] else -1)
+    if argv in (["next"], ["prev"]):
+        return step(1 if argv == ["next"] else -1)
     if len(argv) == 2 and argv[0] == "panel" and argv[1]:
         return panel(argv[1])
-    print("usage: herdr-spaces toggle | panel <pane_id>", file=sys.stderr)
+    print("usage: herdr-spaces toggle | next | prev | wider | narrower | panel <pane_id>", file=sys.stderr)
     return 2
 
 
