@@ -36,6 +36,7 @@ show_ghostty() {
   kv "Cmd+Ctrl+H"         "This cheat sheet in a herdr pane (q to close)"
   kv "Cmd+Ctrl+Up"        "Issue board (herdr-issues): click a row to jump, dd closes that tab"
   kv "Cmd+Ctrl+Left"      "Fold or unfold the herdr sidebar"
+  kv "Cmd+Ctrl+Right"     "Request checklist and session timeline on the right"
   kv "Cmd+Ctrl+C"         "Next dark background colour (ghostty-bg-cycle)"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories (J/K move, d drops, q saves)"
   kv "Shift+Enter"        "Newline (Claude Code, etc.)"
@@ -61,6 +62,7 @@ show_herdr() {
   kv "Cmd+Ctrl+H"         "This cheat sheet (q to close)"
   kv "Cmd+Ctrl+Up"        "Issue board (herdr-issues)"
   kv "Cmd+Ctrl+Left"      "Fold the sidebar"
+  kv "Cmd+Ctrl+Right"     "Request checklist and timeline pane"
   kv "Cmd+Ctrl+C"         "Next dark background colour"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories"
 }
