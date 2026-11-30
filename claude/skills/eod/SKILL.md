@@ -357,6 +357,13 @@ Microsoft 365 MCP の `outlook_calendar_search` で、Step 5 で決めた次の�
 - ツールが引けない・取得に失敗したときは止めずに Step 7 へ進み、完了報告に理由を書く
 - 会議の件名は会話の選択肢と翌日デイリーにだけ出す。出席者・本文は使わない
 
+### Step 6.7: PJ 状況の更新（金曜だけ）
+
+`date +%u` が `5`（金曜）のときだけ、pj-status スキル（`$HOME/develop/obsidian/03_system/skills/pj-status/SKILL.md`）の手順を行う。PJ ノートの履歴が週 1 行たまり、ページ（`08_PJ/README.md` の `page_url`）が出し直される。
+
+- 尋ねずに実行する。失敗しても止めずに Step 7 へ進み、完了報告に失敗の内容を書く
+- commit / push は Step 7 が一括で行う
+
 ### Step 7: Obsidian vault を commit & push
 
 eod で生じた vault の全変更（日報・翌日デイリー等）を
@@ -395,6 +402,7 @@ git でコミットし、リモートへ push する。**最後に実行する**
 - github-issues: open issue 件数（assignee または author が cmb-sy）
 - distill-gain-latest-info watch: 観測したスコープとダイジェストの保存先（朝に作成済みのときは「情報収集: 朝に作成済み」とその保存先、失敗したときは「取得失敗」と理由）
 - github-sync: 新規作成 / 更新 / done へ変更 の件数（失敗したときは理由）
+- PJ 状況（金曜だけ）: 更新した PJ の数とページの URL（失敗したときは理由）
 - github-sync の担当外で役目が終わり done: n 件
 - github-sync の削除: Status 対象外 n 件 / PR 重複 n 件 / 完了から 14 日 n 件（※手書きあり n 件）
 - distill purge: 削除 n 件（記録 n / 情報収集 n）、参照ありで保護 n 件
