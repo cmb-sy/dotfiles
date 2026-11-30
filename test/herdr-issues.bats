@@ -670,6 +670,38 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|#2214|idle|1分前|【指示待ち】|Resily/dxp の題 2214"
 }
 
+@test "dxp の節は あなた待ち・作業中・相手待ち・優先待ち・未着手・指示待ち・済み の順に並べ、同じ札の中と節の位置は今までどおり" {
+  dxp_repo
+  dxp_status "$NOW" '"2201": {"label": "済み"}, "2202": {"label": "未着手"}, "2203": {"label": "優先待ち"},
+    "2204": {"label": "相手待ち"}, "2205": {"label": "未着手"}'
+  state "$(ws w1 dxp),$(ws w2 lib)" \
+    "$(tab w1:t1 2201),$(tab w1:t2 2202),$(tab w1:t3 2203),$(tab w1:t4 2204),$(tab w1:t5 2205),$(tab w1:t6 2206),$(tab w1:t7 2207),$(tab w1:t8 2208),$(tab w2:t1 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5),$(ag w1:t6 idle s6),$(ag w1:t7 working s7),$(ag w1:t8 idle s8),$(ag w2:t1 idle s9)"
+  screen w1:ps8 "$(box '続きをお願い')"
+  # Newest first, 2201 to 2208; lib's only row is between 2202 and 2203.
+  for i in 1 2 3 4 5 6 7 8; do log_at "s$i" $((i * 60)); done
+  log_at s9 150
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(order '#22[0-9]+')" = "#2208 #2207 #2204 #2203 #2202 #2205 #2206 #2201 " ]
+  # The section keeps its place by its newest row (2201), ahead of lib.
+  [ "$(heads | tr '\n' ' ')" = "dxp lib " ]
+}
+
+@test "dxp 以外の節は札で並べ替えず、新しい順のままにする" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#11 a'),$(tab w1:t2 '#12 b'),$(tab w1:t3 '#13 c')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s3 "$TEST_TMPDIR/ra")"
+  screen w1:ps3 "$(box '送る前の文')"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q "^|#13|idle|3分前|【あなた待ち】"
+  [ "$(order '#1[0-9]')" = "#11 #12 #13 " ]
+}
+
 @test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
   dxp_repo
   dxp_status "$NOW" "\"2214\": {\"label\": \"相手待ち\", \"detail\": \"赤$(u 001b)[31mい中身$(u 202e)\"}"
