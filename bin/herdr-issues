@@ -3,7 +3,8 @@
 # repository: the issue or label, the marker the user put on the tab
 # (herdr-mark) with its meaning, the last activity, a tag saying whose move it
 # is and a summary. Enter on the cursor row, or a click on any row, focuses
-# that tab.
+# the pane that decided its tag (the working one, else the one holding unsent
+# text, else the newest of the row's tab), or that tab if herdr cannot.
 #
 #   herdr-issues          redraw every 5 s; up/down or j/k move the cursor;
 #                         g puts 🟢 on the cursor row's tab or takes it off;
@@ -594,15 +595,20 @@ def build(t, me):
         if not tid or tid == me or tid not in members:
             continue
         crew = members[tid]
-        # The newest transcript of the tab's agents gives its time and reply.
-        last, path = None, None
+        # The newest transcript of the tab's agents gives its time, reply and pane.
+        last, path, pane, staff = None, None, text(crew[0].get("pane_id")), []
         for a in crew:
+            mine = None
             for p in files.get(session(a), ()):
                 at = activity(p)
                 if path is None:
-                    path = p
+                    path, pane = p, text(a.get("pane_id"))
                 if at is not None and (last is None or at > last):
-                    last, path = at, p
+                    last, path, pane = at, p, text(a.get("pane_id"))
+                if at is not None and (mine is None or at > mine):
+                    mine = at
+            staff.append({"pane": text(a.get("pane_id")), "last": mine,
+                          "status": clean(text(a.get("agent_status")))})
         # The marker leads the label, so the issue is read from what follows it.
         marker, label = split_marker(clean(text(tab.get("label"))), marks)
         wid = text(tab.get("workspace_id"))
@@ -620,11 +626,12 @@ def build(t, me):
             "marker": GREEN if GREEN in marker.split() else "",
             "last": last,
             "path": path,
+            "pane": pane,
             "ws": names.get(wid) or "−",
-            "status": busiest(clean(text(a.get("agent_status"))) for a in crew),
+            "status": busiest(a["status"] for a in staff),
             "number": number,
             "repo": repo,
-            "agents": [(text(a.get("pane_id")), clean(text(a.get("agent_status")))) for a in crew],
+            "agents": staff,
         })
 
     rows = []
@@ -642,8 +649,8 @@ def build(t, me):
              or datetime.fromtimestamp(r["last"]).date() == today]
     lookups = sorted({(r["repo"], r["number"]) for r in fresh if r["repo"]})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.
-    reads = sorted({pane for r in fresh if r["status"] != "working"
-                    for pane, status in r["agents"] if status == "idle" and pane})
+    reads = sorted({a["pane"] for r in fresh if r["status"] != "working"
+                    for a in r["agents"] if a["status"] == "idle" and a["pane"]})
     with ThreadPoolExecutor(max_workers=8) as pool:
         titles, screens = pool.map(issue, lookups), pool.map(typed, reads)
         infos, inputs = dict(zip(lookups, titles)), dict(zip(reads, screens))
@@ -667,16 +674,26 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
-        unsent = next((inputs[pane] for pane, _ in r["agents"] if inputs.get(pane)), "")
-        if r["status"] == "working":
-            r["tag"], r["detail"] = "作業中", ""
-        elif unsent:
-            r["tag"], r["detail"] = "あなた待ち", "「%s」" % shorten(unsent, INPUT_WIDTH)
+        # The pane that decides the tag is the one Enter goes to; when no pane
+        # decides, it is the lead tab's newest.
+        working = [a for a in r["agents"] if a["status"] == "working"]
+        waiting = [a for a in r["agents"] if inputs.get(a["pane"])]
+        if working:
+            r["tag"], r["detail"], r["pane"] = "作業中", "", newest_agent(working)["pane"]
+        elif waiting:
+            a = newest_agent(waiting)
+            r["tag"], r["detail"], r["pane"] = \
+                "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
         elif r["repo"] == DXP_REPO and r["number"] in sync:
             r["tag"], r["detail"] = sync[r["number"]]
         else:
             r["tag"], r["detail"] = "指示待ち", ""
     return fresh, len(rows) - len(fresh)
+
+
+def newest_agent(agents):
+    # The agent whose transcript moved last; the first one when no time is known.
+    return max(agents, key=lambda a: (a["last"] is not None, a["last"] or 0))
 
 
 def busiest(states):
@@ -940,12 +957,13 @@ def read_input(buf):
     return stop, events, rest
 
 
-def focus(tab):
-    try:
-        subprocess.run([HERDR, "tab", "focus", tab], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        pass
+def focus(tab, board):
+    # The pane behind the row's tag through herdr's agent focus; the row's tab
+    # when there is no pane or herdr cannot focus it.
+    rows = board[1] if board else []
+    pane = next((r.get("pane") for r in rows if r.get("tab") == tab), "")
+    if not (pane and herdr_call("agent", "focus", pane, timeout=5)):
+        herdr_call("tab", "focus", tab, timeout=5)
 
 
 BOARD = "📋 issue 一覧"
@@ -1017,12 +1035,13 @@ def toggle_green(tab, board):
         pass
 
 
-def herdr_call(*args):
+def herdr_call(*args, timeout=10):
+    # Whether the herdr command ran and succeeded; its output is dropped.
     try:
-        subprocess.run([HERDR, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10)
+        return subprocess.run([HERDR, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=timeout).returncode == 0
     except (OSError, subprocess.SubprocessError):
-        pass
+        return False
 
 
 def live():
@@ -1089,10 +1108,10 @@ def live():
                     toggle_green(chosen[0], board)
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
-                    focus(chosen[0])
+                    focus(chosen[0], board)
                 elif event[0] == "click" and event[1] in hits:
                     tab = hits[event[1]]
-                    focus(tab)
+                    focus(tab, board)
                     chosen = (tab, order.index(tab))
                 # Repaint now from the rows in hand; a fetch waits for the timer.
                 dirty = True

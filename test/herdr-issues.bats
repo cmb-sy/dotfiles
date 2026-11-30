@@ -40,6 +40,7 @@ case "\$1 \$2" in
       *) perl -pe 's/\\e\\[[0-9;]*m//g' "\$f" ;;
     esac
     exit 0 ;;
+  "agent focus") printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"; exit "\${FAKE_AGENT_FOCUS_EXIT:-0}" ;;
 esac
 printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"
 EOF
@@ -1145,7 +1146,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "${lines[0]}" = "status=0" ]
   [ "${lines[1]}" = "restored=1" ]
   no_missed
-  [ "$(cat "$TEST_TMPDIR/calls")" = "tab focus w1:t3" ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps3" ]
 }
 
 # two_repos: app holds alpha and beta, lib holds gamma; newest first.
@@ -1191,7 +1192,7 @@ two_repos() {
   run board 24 100 wait:gamma cursor:alpha key:j key:j cursor:gamma 'key:\r' key:q
   [ "${lines[0]}" = "status=0" ]
   no_missed
-  [ "$(cat "$TEST_TMPDIR/calls")" = "tab focus w2:t1" ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w2:ps3" ]
 }
 
 @test "修飾キーつきの矢印（ESC[1;9A や ESC O B）でもカーソルが動く" {
@@ -1261,7 +1262,7 @@ two_repos() {
   [ "${lines[2]}" = "frame_rows=8" ]
   no_missed
   [ "$(printf '%s\n' "$output" | grep -cF 'ほか')" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/calls")" = "tab focus w1:t6" ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps6" ]
 }
 
 @test "まとめた件のクリックは、印の付いたタブか最も新しいタブへ移る" {
@@ -1276,7 +1277,46 @@ two_repos() {
   run board 24 100 "wait:#13 (2タブ)" "click:#12 (2タブ)" "click:#13 (2タブ)" key:q
   [ "${lines[0]}" = "status=0" ]
   no_missed
-  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'tab focus w1:t1\ntab focus w1:t4')" ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'agent focus w1:ps1\nagent focus w1:ps4')" ]
+}
+
+@test "クリックは札を決めたペインへ agent focus で移り、working・未送信の入力欄・最も新しい会話の順に選ぶ" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" \
+    "$(tab w1:t1 '🟢#12 前半'),$(tab w1:t2 '#12 後半'),$(tab w1:t3 '#13 x'),$(tab w1:t4 '#14 y'),$(tab w1:t5 '#15 z')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s3 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s4 "$TEST_TMPDIR/ra"),$(ag w1:t4 idle s5 "$TEST_TMPDIR/ra"),$(ag w1:t4 idle s6 "$TEST_TMPDIR/ra"),$(ag w1:t5 idle s7 "$TEST_TMPDIR/ra"),$(ag w1:t5 idle s8 "$TEST_TMPDIR/ra")"
+  # #12: the working pane, not the marked tab nor the newer pane.
+  log_at s1 60
+  log_at s2 120
+  # #13: the pane holding unsent text, not the newer one.
+  screen w1:ps3 "$(box '送る前の文')"
+  log_at s3 600
+  log_at s4 180
+  # #14: nothing else tells, so the pane that moved last.
+  log_at s5 600
+  log_at s6 240
+  # #15: two panes hold text; the newer one shows and is the one to go to.
+  screen w1:ps7 "$(box '古い入力')"
+  screen w1:ps8 "$(box '新しい入力')"
+  log_at s7 600
+  log_at s8 300
+  run board 24 120 "wait:#15" "click:#12 (2タブ)" "click:#13" "click:#14" "click:新しい入力" key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'agent focus w1:%s\n' ps2 ps3 ps6 ps8)" ]
+}
+
+@test "agent focus に失敗したら、その行のタブへ tab focus で移る" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '🟢#12 前半'),$(tab w1:t2 '#12 後半')" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  log_at s2 120
+  export FAKE_AGENT_FOCUS_EXIT=1
+  run board 24 100 "wait:#12 (2タブ)" "click:#12 (2タブ)" 'key:\r' key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'agent focus w1:ps2\ntab focus w1:t1\nagent focus w1:ps2\ntab focus w1:t1')" ]
 }
 
 board_ws() { printf '{"result":{"workspaces":[%s]}}' "$1"; }
