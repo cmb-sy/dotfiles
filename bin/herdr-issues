@@ -33,13 +33,16 @@
 # suggestion Claude Code puts in an empty box), 【あなた待ち】許可待ち while one
 # is blocked, 【あなた待ち】判断の依頼 while an idle one's last reply heading asks
 # for a decision ("## 【要判断】" or "## ⚠️"), else for an issue of Resily/dxp
-# the tag the dxp sync wrote, "（同期 n 時間前）" added once its file is over an
-# hour old (its 作業中 is 【あなた待ち】 when no Claude on the issue works),
-# else 【指示待ち】. Every redraw looks at the sync's file and reads it again
-# once it changed, so each sync shows without restarting the board. Every
+# the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when no Claude on
+# the issue works, and its 優先待ち holds over unsent text and a decision
+# asked for, giving way only to a working or blocked Claude), else 【指示待ち】.
+# Every redraw looks at the sync's file and reads it again once it changed,
+# so each sync shows without restarting the board. Every
 # issue in that file is a row of the dxp section, a tab on it or not; a row
-# without a tab shows the issue's title as dxp-sync shortens it, has no time,
-# and Enter on it only says タブがありません on the top line.
+# without a tab has no time, and Enter on it only says タブがありません on
+# the top line. A dxp row puts what to do and its PR in fixed columns, then
+# the issue's title as dxp-sync shortens it out to the edge (Claude's last
+# words only when the file has no title); the heading says how old the file is.
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
@@ -125,6 +128,9 @@ TITLE_TAIL = re.compile(r"\s*_[A-Za-z]_\d+(?:_\d+)*\s*$")
 URGENCY = ["あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "指示待ち", "済み"]
 # A state file older than this says how many hours old it is.
 STALE_AFTER = 3600
+# A dxp row's fixed columns after its time: what to do, then the PR.
+DXP_DETAIL_WIDTH = 24
+DXP_PR_WIDTH = 24
 DAY = 86400
 CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
@@ -604,24 +610,24 @@ def plain_title(title):
 
 
 def dxp_status(t):
-    # ({issue number: (tag, detail)}, {issue number: plain title}) from the dxp
-    # sync's state file; once the file is older than STALE_AFTER, each detail
-    # says by how many hours.
-    # A missing or malformed file gives {}. Every redraw looks at the file,
-    # and reads it again only once it changed.
+    # The dxp sync's state file as {"issues": {number: (tag, detail)},
+    # "titles": {number: plain title}, "prs": {number: "PR #n【…】"}, "note": text},
+    # the note saying how many hours old the file is once older than
+    # STALE_AFTER; all empty when the file is missing or malformed. Every
+    # redraw looks at the file, and reads it again only once it changed.
+    empty = {"issues": {}, "titles": {}, "prs": {}, "note": ""}
     try:
         st = os.stat(STATUS_FILE)
     except OSError:
-        return {}, {}
+        return empty
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
     if status_cache.get("stamp") != stamp:
         status_cache.update(stamp=stamp, data=read_status())
     data = status_cache["data"]
     if data is None:
-        return {}, {}
+        return empty
     age = t - data["written"]
-    note = "（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else ""
-    return {n: (tag, detail + note) for n, (tag, detail) in data["issues"].items()}, data["titles"]
+    return dict(data, note="（同期 %d 時間前）" % (age // 3600) if age > STALE_AFTER else "")
 
 
 def read_status():
@@ -637,7 +643,7 @@ def read_status():
     if isinstance(written, bool) or not isinstance(written, (int, float)) \
             or not math.isfinite(written) or not isinstance(issues, dict):
         return None
-    out, titles = {}, {}
+    out, titles, prs = {}, {}, {}
     for key, entry in issues.items():
         if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
                 or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
@@ -645,7 +651,10 @@ def read_status():
         out[int(key)] = (entry["label"], clean(entry.get("detail", "")))
         if isinstance(entry.get("title"), str) and clean(entry["title"]):
             titles[int(key)] = plain_title(clean(entry["title"]))
-    return {"written": written, "issues": out, "titles": titles}
+        # "PR なし" says nothing the empty column does not.
+        if isinstance(entry.get("pr"), str) and clean(entry["pr"]) not in ("", "PR なし"):
+            prs[int(key)] = clean(entry["pr"])
+    return {"written": written, "issues": out, "titles": titles, "prs": prs}
 
 
 def build(t, me):
@@ -723,7 +732,8 @@ def build(t, me):
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
                          status=busiest(e["status"] for e in group),
                          agents=[a for e in group for a in e["agents"]]))
-    sync, titled = dxp_status(t)
+    status = dxp_status(t)
+    sync, titled = status["issues"], status["titles"]
     # Every issue in the sync's file is a row, with a tab on it or without,
     # in the section of the dxp tabs.
     have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
@@ -737,9 +747,9 @@ def build(t, me):
     today = datetime.fromtimestamp(t).date()
     fresh = [r for r in rows if SHOW["all"] or r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None
              or datetime.fromtimestamp(r["last"]).date() == today]
-    # A row without a tab takes its title from the sync's file when it has one.
+    # A dxp row takes its title from the sync's file when it has one.
     lookups = sorted({(r["repo"], r["number"]) for r in fresh
-                      if r["repo"] and not (r["tab"] is None and r["number"] in titled)})
+                      if r["repo"] and not (r["repo"] == DXP_REPO and r["number"] in titled)})
     # Unsent text waits in an idle pane, and a row someone works on needs no look.
     reads = sorted({a["pane"] for r in fresh if r["status"] != "working"
                     for a in r["agents"] if a["status"] == "idle" and a["pane"]})
@@ -770,6 +780,9 @@ def build(t, me):
             # A row without a tab has no conversation: its issue's title is all it has.
             r["summary"] = titled.get(r["number"]) or fallback
         r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync)
+        if r["dxp"]:
+            r.update(title=titled.get(r["number"]), pr=status["prs"].get(r["number"], ""),
+                     note=status["note"])
     return fresh, len(rows) - len(fresh)
 
 
@@ -780,18 +793,25 @@ def decide(r, inputs, sync):
     working = [a for a in agents if a["status"] == "working"]
     if working:
         return "作業中", "", newest_agent(working)["pane"]
+    entry = sync.get(r["number"]) if r["repo"] == DXP_REPO else None
+    blocked = [a for a in agents if a["status"] == "blocked"]
+    if entry and entry[0] == "優先待ち":
+        # Held back by the priorities, it is not the user's move even if its
+        # Claude asks; only a permission prompt is.
+        if blocked:
+            return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
+        return entry[0], entry[1], r["pane"]
     waiting = [a for a in agents if inputs.get(a["pane"])]
     if waiting:
         a = newest_agent(waiting)
         return "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
-    blocked = [a for a in agents if a["status"] == "blocked"]
     if blocked:
         return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
     asking = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) in ASK_TAGS]
     if asking:
         return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
-    if r["repo"] == DXP_REPO and r["number"] in sync:
-        tag, detail = sync[r["number"]]
+    if entry:
+        tag, detail = entry
         # In progress for the sync, yet no Claude on it works: the user's move.
         if tag == "作業中" and agents:
             tag = "あなた待ち"
@@ -929,6 +949,9 @@ def table(rows, t, band=None):
     for name, group in sections(rows):
         if lines:
             lines.append(([], None))
+        # The dxp heading says how old the sync's file is, past an hour.
+        note = next((r["note"] for r in group if r.get("note")), "")
+        name += "  " + note if note else ""
         lines.append(([(pad(" %s " % name, band), HEADING_STYLE)] if band else [(name, "1")], None))
         for r in group:
             # Rows sit indented under their heading.
@@ -937,11 +960,20 @@ def table(rows, t, band=None):
                 # A column with nothing in any row (no markers at all) takes no room.
                 if w:
                     pieces += [(centre(value, w) if i == 1 else pad(value, w), style), ("  ", None)]
-            # The tag's detail leads the last column, the summary follows it.
-            if r["detail"]:
-                pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
-            if r["summary"]:
-                pieces.append((r["summary"], "1"))
+            if r.get("dxp"):
+                # What to do and the PR in fixed columns, then the issue's title
+                # (Claude's last words only without one) out to the edge.
+                detail = shorten(r["detail"], DXP_DETAIL_WIDTH)
+                pieces += [(detail, TAG_STYLE[r["tag"]]),
+                           (" " * (DXP_DETAIL_WIDTH - width(detail)) + "  ", None),
+                           (pad(shorten(r["pr"], DXP_PR_WIDTH), DXP_PR_WIDTH), None), ("  ", None),
+                           (r["title"] or r["summary"], "1")]
+            else:
+                # The tag's detail leads the last column, the summary follows it.
+                if r["detail"]:
+                    pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
+                if r["summary"]:
+                    pieces.append((r["summary"], "1"))
             lines.append((pieces, r["key"]))
     return lines
 

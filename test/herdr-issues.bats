@@ -634,12 +634,13 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【あなた待ち】|1分前|stg の確認結果を issue にコメントする|Resily/dxp の題 2214"
+  # What to do is cut at its column's 24 columns.
+  states | grep -qxF "|#2214|【あなた待ち】|1分前|stg の確認結果を issue …|Resily/dxp の題 2214"
   states | grep -qxF "|#2215|【作業中】|2分前|Resily/dxp の題 2215"
   states | grep -qxF "|#2216|【あなた待ち】|3分前|画面を直す|Resily/dxp の題 2216"
 }
 
-@test "状態ファイルが 1 時間より古ければ、札の中身に（同期 n 時間前）を添える" {
+@test "状態ファイルが 1 時間より古ければ、dxp の見出しに（同期 n 時間前）を添える" {
   dxp_repo
   state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2216)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
   log_at s1 60
@@ -649,15 +650,17 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214"
+  [ "$(heads)" = "dxp" ]
   dxp_status $((NOW - 3601)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー（同期 1 時間前）|Resily/dxp の題 2214"
-  states | grep -qxF "|#2216|【未着手】|2分前|（同期 1 時間前）|Resily/dxp の題 2216"
+  [ "$(heads)" = "dxp  （同期 1 時間前）" ]
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214"
+  states | grep -qxF "|#2216|【未着手】|2分前|Resily/dxp の題 2216"
   dxp_status $((NOW - 3 * 3600 - 3599)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー（同期 3 時間前）|Resily/dxp の題 2214"
+  [ "$(heads)" = "dxp  （同期 3 時間前）" ]
 }
 
 @test "状態ファイルが無い・読めない・壊れている・形が違えば、黙って【指示待ち】にする" {
@@ -794,13 +797,13 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   [ "$(rows | sed -E 's/  +/|/g')" = "$(printf '%s\n' \
     '|#2541|【あなた待ち】|−|判断の依頼|並び順の確認' \
-    '|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214' \
+    '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' \
     '|#2501|【優先待ち】|−|#2214 が先|通知の文面を直す' \
     '|#2544|【未着手】|−|古い API を消す' \
     '|#2545|【未着手】|−|Resily/dxp の題 2545' \
     '|#2497|【済み】|−|帳票の文字化け')" ]
   # A title from the state file needs no gh lookup.
-  [ "$(sort "$TEST_TMPDIR/gh-calls" | tr '\n' ' ')" = "issue view 2214 --repo Resily/dxp --json title issue view 2545 --repo Resily/dxp --json title " ]
+  [ "$(cat "$TEST_TMPDIR/gh-calls")" = "issue view 2545 --repo Resily/dxp --json title" ]
 }
 
 @test "タブの無い課題の行はカーソルが止まるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
@@ -820,6 +823,47 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps1" ]
   [ ! -e "$TEST_TMPDIR/mark-calls" ]
   [ "$(printf '%s\n' "$output" | grep -cF 'もう一度 d')" -eq 0 ]
+}
+
+@test "状態ファイルが優先待ちなら、未送信の入力や判断を求める見出しがあっても【優先待ち】のままにし、blocked と working だけはそちらを出す" {
+  dxp_repo
+  dxp_status "$NOW" '"2541": {"label": "優先待ち", "detail": "#2214 が先"}, "2542": {"label": "優先待ち", "detail": "#2214 が先"},
+    "2543": {"label": "優先待ち", "detail": "#2214 が先"}, "2544": {"label": "優先待ち", "detail": "#2214 が先"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2541),$(tab w1:t2 2542),$(tab w1:t3 2543),$(tab w1:t4 2544)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 blocked s3),$(ag w1:t4 working s4)"
+  reply s1 "## $(warning) [2541] 方針を決めてほしい"
+  screen w1:ps2 "$(box '続きをお願い')"
+  for i in 1 2 3 4; do log_at "s$i" $((i * 60)); done
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#2541|【優先待ち】|1分前|#2214 が先|Resily/dxp の題 2541"
+  states | grep -qxF "|#2542|【優先待ち】|2分前|#2214 が先|Resily/dxp の題 2542"
+  states | grep -qxF "|#2543|【あなた待ち】|3分前|許可待ち|Resily/dxp の題 2543"
+  states | grep -qxF "|#2544|【作業中】|4分前|Resily/dxp の題 2544"
+}
+
+@test "dxp の行は番号・札・時刻・中身・PR・題の固定の列にし、題は状態ファイルの題を短くして残りの幅に出す" {
+  dxp_repo
+  dxp_status "$NOW" '"2413": {"label": "相手待ち", "detail": "PR #2543 のレビュー", "pr": "PR #2543【レビュー待ち】",
+      "title": "[ワンプラ総合試験][FE/BE] 利用停止した利用者のログイン後に 403 になる_a_3"},
+    "2501": {"label": "優先待ち", "detail": "とても長い中身がここに入っていて二十四桁を超える", "pr": "PR なし",
+      "title": "#13881 【DXP】人事グループ権限の解除モーダル"}'
+  state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2413),$(tab w2:t1 alpha)" "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2)"
+  reply s1 '## 【完了】 [x] Claude の返答の結論'
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' dxp \
+    "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用者のログイン後に 403 になる' '')" \
+    "$(printf '  #2501  【優先待ち】  −%6sとても長い中身がここに…%29s人事グループ権限の解除モーダル' '' '')" \
+    '' app '  alpha  【指示待ち】  2分前')" ]
+  # The title fills what the screen leaves and is cut there.
+  run env COLUMNS=100 "$CMD" --once
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qxF "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用…' '')"
+  # A title from the state file needs no gh lookup, and Claude's reply is not shown beside it.
+  [ ! -e "$TEST_TMPDIR/gh-calls" ]
 }
 
 @test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
