@@ -40,11 +40,9 @@
 # so each sync shows without restarting the board. Every
 # issue in that file is a row of the dxp section, a tab on it or not; a row
 # without a tab has no time, and Enter on it only says タブがありません on
-# the top line. The dxp section is a table under a bold header and a rule,
-# dim bars between its columns: number, tag, time, what to do and the PR in
-# fixed columns, then the issue's title as dxp-sync shortens it out to the
-# edge (Claude's last words only when the file has no title); its heading
-# says how old the file is.
+# the top line. A dxp row puts what to do and its PR in fixed columns, then
+# the issue's title as dxp-sync shortens it out to the edge (Claude's last
+# words only when the file has no title); the heading says how old the file is.
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
@@ -133,9 +131,6 @@ STALE_AFTER = 3600
 # A dxp row's fixed columns after its time: what to do, then the PR.
 DXP_DETAIL_WIDTH = 24
 DXP_PR_WIDTH = 24
-# The dxp table's header, and the dim bar between its columns.
-DXP_HEAD = ("番号", "状態", "更新", "中身", "PR", "題名")
-DXP_BAR = (" │ ", "90")
 DAY = 86400
 CACHE_TTL = 600
 # A failed gh lookup is retried after this long, not on every redraw.
@@ -949,8 +944,7 @@ def table(rows, t, band=None):
     # Each repository's name, then its rows, with a gap between repositories.
     # Given a width, the name is a coloured band that wide; without one it is plain text.
     # Each line is (pieces, row key or None); columns line up across repositories.
-    widths = [max((width(cells(r, t)[i]) for r in rows if not r.get("dxp")), default=0)
-              for i in range(4)]
+    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(4)]
     lines = []
     for name, group in sections(rows):
         if lines:
@@ -959,9 +953,6 @@ def table(rows, t, band=None):
         note = next((r["note"] for r in group if r.get("note")), "")
         name += "  " + note if note else ""
         lines.append(([(pad(" %s " % name, band), HEADING_STYLE)] if band else [(name, "1")], None))
-        if any(r.get("dxp") for r in group):
-            lines += dxp_table(group, t)
-            continue
         for r in group:
             # Rows sit indented under their heading.
             pieces = [("  ", None)]
@@ -969,37 +960,22 @@ def table(rows, t, band=None):
                 # A column with nothing in any row (no markers at all) takes no room.
                 if w:
                     pieces += [(centre(value, w) if i == 1 else pad(value, w), style), ("  ", None)]
-            # The tag's detail leads the last column, the summary follows it.
-            if r["detail"]:
-                pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
-            if r["summary"]:
-                pieces.append((r["summary"], "1"))
+            if r.get("dxp"):
+                # What to do and the PR in fixed columns, then the issue's title
+                # (Claude's last words only without one) out to the edge.
+                detail = shorten(r["detail"], DXP_DETAIL_WIDTH)
+                pieces += [(detail, TAG_STYLE[r["tag"]]),
+                           (" " * (DXP_DETAIL_WIDTH - width(detail)) + "  ", None),
+                           (pad(shorten(r["pr"], DXP_PR_WIDTH), DXP_PR_WIDTH), None), ("  ", None),
+                           (r["title"] or r["summary"], "1")]
+            else:
+                # The tag's detail leads the last column, the summary follows it.
+                if r["detail"]:
+                    pieces += [(r["detail"], TAG_STYLE[r["tag"]]), ("  ", None)]
+                if r["summary"]:
+                    pieces.append((r["summary"], "1"))
             lines.append((pieces, r["key"]))
     return lines
-
-
-def dxp_table(rows, t):
-    # The dxp section as a table: a bold header and a rule, which the cursor
-    # passes over, then a row per issue with a dim bar between the columns:
-    # number, tag, time, what to do and the PR in fixed columns, and the
-    # issue's title (Claude's last words only without one) out to the edge.
-    nw, tw, ww = (max([width(DXP_HEAD[k])] + [width(cells(r, t)[i]) for r in rows])
-                  for k, i in ((0, 0), (1, 2), (2, 3)))
-    cols = (nw, tw, ww, DXP_DETAIL_WIDTH, DXP_PR_WIDTH)
-    head = [("  ", None)]
-    for label, w in zip(DXP_HEAD, cols):
-        head += [(pad(label, w), "1"), DXP_BAR]
-    rule = "  " + "─┼─".join("─" * w for w in cols + (width(DXP_HEAD[5]),))
-    out = [(head + [(DXP_HEAD[5], "1")], None), ([(rule, "90")], None)]
-    for r in rows:
-        ident, _, tag, at = cells(r, t)
-        style, detail = styles(r, t), shorten(r["detail"], DXP_DETAIL_WIDTH)
-        out.append(([("  ", None), (pad(ident, nw), "1"), DXP_BAR, (pad(tag, tw), style[2]), DXP_BAR,
-                     (pad(at, ww), style[3]), DXP_BAR, (detail, TAG_STYLE[r["tag"]]),
-                     (" " * (DXP_DETAIL_WIDTH - width(detail)), None), DXP_BAR,
-                     (pad(shorten(r["pr"], DXP_PR_WIDTH), DXP_PR_WIDTH), None), DXP_BAR,
-                     (r["title"] or r["summary"], "1")], r["key"]))
-    return out
 
 
 def once():
