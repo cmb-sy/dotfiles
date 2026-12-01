@@ -968,6 +968,9 @@ def save_group(label, name):
     os.replace(tmp, GROUPS)
 
 
+SPARE, UNLABELLED = "その他", "ラベルなし"
+
+
 def labels():
     # The registered labels; until the file exists, the names already given to tabs.
     try:
@@ -999,8 +1002,17 @@ def relabel(old, new):
 def heading(r, named):
     # A row's heading: the user's own for its tab label, else its repository.
     # The dxp tree keeps its own heading.
-    name = not r.get("dxp") and r.get("tab") and named.get(r.get("label", "").strip())
-    return name if name and name in labels() else r["ws"]
+    if r.get("dxp"):
+        return r["ws"]
+    registered = labels()
+    name = r.get("tab") and named.get(r.get("label", "").strip())
+    if name and name in registered:
+        return name
+    if not registered:
+        return r["ws"]
+    # With labels in use, rows without one gather under その他 when it
+    # is registered, else under ラベルなし at the end, never under a repository.
+    return SPARE if SPARE in registered else UNLABELLED
 
 
 def sections(rows):

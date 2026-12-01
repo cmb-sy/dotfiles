@@ -389,7 +389,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '%s\n' "$output" | grep -qxF "  #2410      【指示待ち】  2分前"
 }
 
-@test "ラベルの見出しを登録した順に先に出し、残りのリポジトリは新しい順で出す" {
+@test "ラベルの見出しを登録した順に出し、ラベルの無い行はその他が無ければ末尾のラベルなしに入れる" {
   printf '%s\n' 'L2' 'L1' 'none' > "$HERDR_ISSUES_LABELS"
   printf '%s\t%s\n' a L1 b L2 > "$HERDR_ISSUES_GROUPS"
   state "$(ws w1 app),$(ws w2 lib),$(ws w3 new1),$(ws w4 new2)" \
@@ -401,7 +401,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s4 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "L2 L1 new2 new1 " ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "L2 L1 ラベルなし " ]
 }
 
 @test "どのタブにも印が無ければ印の列を詰める" {
@@ -1630,7 +1630,7 @@ board_proc() {
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり app " ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり ラベルなし " ]
   printf '%s\n' "$output" | grep -A2 -xF '基盤まわり' | grep -qF '  b'
   printf '%s\n' "$output" | grep -A2 -xF '基盤まわり' | grep -qF '  c'
 }
@@ -1655,9 +1655,9 @@ PY
   [ "$output" = "ok" ]
 }
 
-@test "登録されていないラベルを付けたタブは、リポジトリの見出しに出す" {
+@test "登録されていないラベルを付けたタブは、ラベルの無い行と一緒に、登録済みのその他に入る" {
   printf '%s\t%s\n' 'b' '基盤まわり' 'c' '消したラベル' > "$HERDR_ISSUES_GROUPS"
-  printf '%s\n' '基盤まわり' > "$HERDR_ISSUES_LABELS"
+  printf '%s\n' '基盤まわり' 'その他' > "$HERDR_ISSUES_LABELS"
   state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 a),$(tab w2:t1 b),$(tab w1:t2 c)" \
     "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2),$(ag w1:t2 idle s3)"
   log_at s1 60
@@ -1665,7 +1665,7 @@ PY
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり app " ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり その他 " ]
   ! printf '%s\n' "$output" | grep -qF '消したラベル'
 }
 
