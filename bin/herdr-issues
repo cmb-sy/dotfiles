@@ -1048,7 +1048,7 @@ def sections(rows):
     for r in rows:
         name = heading(r, named)
         # Under a label, the repository Claude works in; the workspace when unknown.
-        r["repo_col"] = (r.get("where") or r["ws"]) if name != r["ws"] else ""
+        r["repo_col"] = clean(r.get("where") or r["ws"]) if name != r["ws"] else ""
         by.setdefault(name, []).append(r)
     for group in by.values():
         # Fixed places: rows keep their order however recently they moved.
