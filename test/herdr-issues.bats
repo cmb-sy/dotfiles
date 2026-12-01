@@ -65,7 +65,6 @@ EOF
   export HERDR_ISSUES_CACHE="$TEST_TMPDIR/cache"
   export HERDR_ISSUES_NOW="$NOW"
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
-  export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
   export HERDR_ISSUES_GROUPS="$TEST_TMPDIR/groups"
   export HERDR_ISSUES_LABELS="$TEST_TMPDIR/labels"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
@@ -389,8 +388,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '%s\n' "$output" | grep -qxF "  #2410      【指示待ち】  2分前"
 }
 
-@test "登録した順にリポジトリを固定し、登録の無いものは下に新しい順で出す" {
-  printf '%s\n' '# order' 'lib' 'app' 'none' > "$HERDR_ISSUES_ORDER"
+@test "ラベルの見出しを登録した順に先に出し、残りのリポジトリは新しい順で出す" {
+  printf '%s\n' 'L2' 'L1' 'none' > "$HERDR_ISSUES_LABELS"
+  printf '%s\t%s\n' a L1 b L2 > "$HERDR_ISSUES_GROUPS"
   state "$(ws w1 app),$(ws w2 lib),$(ws w3 new1),$(ws w4 new2)" \
     "$(tab w1:t1 a),$(tab w2:t1 b),$(tab w3:t1 c),$(tab w4:t1 d)" \
     "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2),$(ag w3:t1 idle s3),$(ag w4:t1 idle s4)"
@@ -400,7 +400,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s4 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "lib app new2 new1 " ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "L2 L1 new2 new1 " ]
 }
 
 @test "どのタブにも印が無ければ印の列を詰める" {
@@ -1316,7 +1316,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "args=$args"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --jump | --order]"
+    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --jump]"
   done
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
@@ -1598,52 +1598,13 @@ board_proc() {
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
 
-@test "--order: 保存済みの順序に一覧のリポジトリを足し、J/K で動かして q で保存する" {
-  two_repos
-  printf '%s\n' '# comment' 'gone' 'lib' > "$HERDR_ISSUES_ORDER"
-  BOARD_ARGS=--order run board 24 100 "wait:リポジトリの順序" cursor:gone \
-    key:J cursor:gone 'key:\e[1;2B' cursor:gone key:k cursor:app key:K cursor:app key:q
-  [ "${lines[0]}" = "status=0" ]
-  no_missed
-  [ "$(cat "$HERDR_ISSUES_ORDER")" = "$(printf '%s\n' app lib gone)" ]
-}
 
-@test "--order: d と Delete で外して保存し、空になっても q で保存できる" {
-  state "" "" ""
-  printf '%s\n' a b c > "$HERDR_ISSUES_ORDER"
-  BOARD_ARGS=--order run board 24 100 "wait:リポジトリの順序" cursor:a key:j cursor:b key:d cursor:c \
-    'key:\e[3~' cursor:a key:d "wait:リポジトリがありません" key:d key:q
-  [ "${lines[0]}" = "status=0" ]
-  no_missed
-  [ ! -s "$HERDR_ISSUES_ORDER" ]
-}
 
-@test "--order: Esc では保存しない" {
-  two_repos
-  printf '%s\n' lib > "$HERDR_ISSUES_ORDER"
-  BOARD_ARGS=--order run board 24 100 "wait:リポジトリの順序" cursor:lib key:J 'key:\e'
-  [ "${lines[0]}" = "status=0" ]
-  no_missed
-  [ "$(cat "$HERDR_ISSUES_ORDER")" = "lib" ]
-}
 
-@test "--order: 順序のファイルもリポジトリも無ければ空と出し、q で何も壊さない" {
-  state "" "" ""
-  export HERDR_ISSUES_ORDER="$TEST_TMPDIR/new/dir/order"
-  BOARD_ARGS=--order run board 24 100 "wait:リポジトリがありません" key:j key:J key:q
-  [ "${lines[0]}" = "status=0" ]
-  no_missed
-  [ -f "$HERDR_ISSUES_ORDER" ] && [ ! -s "$HERDR_ISSUES_ORDER" ]
-}
 
-@test "--order: 端末でなければ 2 で終わる" {
-  run "$CMD" --order </dev/null
-  [ "$status" -eq 2 ]
-}
 
 @test "見出しを付けたタブは、その名前の見出しの下に出し、並べ替えの順にも従う" {
   printf '%s\t%s\n' 'b' '基盤まわり' 'c' '基盤まわり' 'x' '' > "$HERDR_ISSUES_GROUPS"
-  printf '%s\n' '基盤まわり' 'app' > "$HERDR_ISSUES_ORDER"
   state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 a),$(tab w2:t1 b),$(tab w1:t2 c)" \
     "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2),$(ag w1:t2 idle s3)"
   log_at s1 60
@@ -1686,6 +1647,6 @@ PY
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "app 基盤まわり " ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり app " ]
   ! printf '%s\n' "$output" | grep -qF '消したラベル'
 }

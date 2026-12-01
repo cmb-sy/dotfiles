@@ -13,10 +13,6 @@
 #                         (160 when unset; the terminal width on a tty)
 #   herdr-issues --jump   focus the board's workspace, first creating it or
 #                         restarting a stopped board; there is only ever one
-#   herdr-issues --order  reorder the repository sections: up/down or j/k
-#                         choose, Shift+up/down or J/K move, d or Delete
-#                         drops one (it falls back to newest-first), q saves to
-#                         $HERDR_ISSUES_ORDER, Esc or Ctrl-C leaves it as it was
 #
 # Nothing is stored but gh answers: every redraw joins herdr's tab, agent and
 # workspace lists with the transcripts (<root>/projects/*/<session>.jsonl).
@@ -69,7 +65,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: herdr-issues [--once | --jump | --order]" >&2
+  echo "usage: herdr-issues [--once | --jump]" >&2
   exit 2
 }
 
@@ -78,7 +74,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --once) mode=once ;;
     --jump) mode=jump ;;
-    --order) mode=order ;;
     *) usage ;;
   esac
   shift
@@ -115,8 +110,6 @@ GROUPS = os.environ.get("HERDR_ISSUES_GROUPS") or os.path.join(
 # One registered label per line, in the order the editor (L) keeps them.
 LABELS = os.environ.get("HERDR_ISSUES_LABELS") or os.path.join(
     HOME, ".config", "dotfiles-local", "herdr-issues-labels")
-ORDER = os.environ.get("HERDR_ISSUES_ORDER") or os.path.join(
-    HOME, ".config", "dotfiles-local", "herdr-issues-order")
 CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "herdr-issues")
 # The user's markers, "<marker><TAB><meaning>" per line (bin/lib/herdr-marks.sh).
 MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
@@ -913,26 +906,18 @@ def heading(r, named):
     return name if name and name in labels() else r["ws"]
 
 
-def fixed_order():
-    # {name: position} from ORDER; blank lines and "#" comments are skipped.
-    try:
-        with open(ORDER, encoding="utf-8", errors="replace") as f:
-            names = [l.strip() for l in f if l.strip() and not l.strip().startswith("#")]
-    except OSError:
-        return {}
-    return {n: i for i, n in reversed(list(enumerate(names)))}
-
-
 def sections(rows):
-    # [(repository, rows)]: registered repositories in their fixed order, then
-    # the rest newest first; rows inside a repository newest first, but in a
-    # repository holding Resily/dxp issues by URGENCY first.
+    # [(heading, rows)]: labels in their registered order, then repositories
+    # newest first; rows inside a heading newest first, but in one holding
+    # Resily/dxp issues by URGENCY first. A row under a label shows its repository.
     by, named = {}, groups()
     for r in rows:
-        by.setdefault(heading(r, named), []).append(r)
+        name = heading(r, named)
+        r["repo_col"] = r["ws"] if name != r["ws"] else ""
+        by.setdefault(name, []).append(r)
     for group in by.values():
         group.sort(key=newest)
-    order = fixed_order()
+    order = {n: i for i, n in enumerate(labels())}
     out = sorted(by.items(), key=lambda item: (
         (0, order[item[0]]) if item[0] in order else (1, 0), newest(item[1][0])))
     # Only now: a section takes its place by its newest row, not its most urgent one.
@@ -1005,23 +990,25 @@ def when(at, t):
 
 
 def cells(r, t):
-    return shorten(r["ident"], ISSUE_WIDTH), r["marker"], "【%s】" % r["tag"], when(r["last"], t)
+    # The repository shows only under a label, where rows of several repositories meet.
+    return shorten(r["ident"], ISSUE_WIDTH), r.get("repo_col", ""), r["marker"], "【%s】" % r["tag"], when(r["last"], t)
 
 
 def styles(r, t):
     # One style per cell, in the order of cells().
     today = r["last"] is not None and \
         datetime.fromtimestamp(r["last"]).date() == datetime.fromtimestamp(t).date()
-    return "1", "1", TAG_STYLE[r["tag"]], TODAY_STYLE if today else "1"
+    return "1", "90", "1", TAG_STYLE[r["tag"]], TODAY_STYLE if today else "1"
 
 
 def table(rows, t, band=None):
     # Each repository's name, then its rows, with a gap between repositories.
     # Given a width, the name is a coloured band that wide; without one it is plain text.
     # Each line is (pieces, row key or None); columns line up across repositories.
-    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(4)]
+    parts = sections(rows)
+    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(5)]
     lines = []
-    for name, group in sections(rows):
+    for name, group in parts:
         if lines:
             lines.append(([], None))
         # The dxp heading says how old the sync's file is, past an hour.
@@ -1034,7 +1021,7 @@ def table(rows, t, band=None):
             for i, (value, w, style) in enumerate(zip(cells(r, t), widths, styles(r, t))):
                 # A column with nothing in any row (no markers at all) takes no room.
                 if w:
-                    pieces += [(centre(value, w) if i == 1 else pad(value, w), style), ("  ", None)]
+                    pieces += [(centre(value, w) if i == 2 else pad(value, w), style), ("  ", None)]
             if r.get("dxp"):
                 # What to do and the PR in fixed columns, then the issue's title
                 # (Claude's last words only without one) out to the edge.
@@ -1107,7 +1094,7 @@ def draw(data, size, chosen, armed=False, notice=None):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l でラベルを付ける・L でラベルの編集・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
+    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l でラベルを付ける・L でラベルの編集・a で今日だけ／全部・q で終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
@@ -1546,131 +1533,7 @@ def live():
             pass
 
 
-def order_names(me):
-    # The saved order, then the repositories on the board that it misses.
-    try:
-        with open(ORDER, encoding="utf-8", errors="replace") as f:
-            names = [l.strip() for l in f if l.strip() and not l.strip().startswith("#")]
-    except OSError:
-        names = []
-    names = list(dict.fromkeys(names))
-    try:
-        rows, _ = build(now(), me)
-    except HerdrError:
-        rows = []
-    for name, _ in sections(rows):
-        if name not in names:
-            names.append(name)
-    return names
-
-
-def save_order(names):
-    # Through a temporary file, so a crash never leaves half a list behind.
-    os.makedirs(os.path.dirname(ORDER) or ".", exist_ok=True)
-    tmp = ORDER + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("".join(n + "\n" for n in names))
-    os.replace(tmp, ORDER)
-
-
-def order_input(buf):
-    # (outcome, events, bytes kept). outcome: None, "save" or "cancel".
-    # Events: ("move", -1 or 1) for the cursor, ("drag", -1 or 1) for the row,
-    # ("drop", 0) to take the row out of the list.
-    tail = PARTIAL.search(buf)
-    done, rest = (buf[:tail.start()], buf[tail.start():]) if tail else (buf, b"")
-    outcome, events = None, []
-    for m in INPUT.finditer(done):
-        whole, key = m.group(0), m.group(6)
-        if whole in (b"\x1b[1;2A", b"K"):
-            events.append(("drag", -1))
-        elif whole in (b"\x1b[1;2B", b"J"):
-            events.append(("drag", 1))
-        elif m.group(5) is not None or key in (b"j", b"k"):
-            events.append(("move", -1 if m.group(5) == b"A" or key == b"k" else 1))
-        elif key == b"d" or whole == b"\x1b[3~":
-            events.append(("drop", 0))
-        elif key == b"q":
-            outcome = outcome or "save"
-        elif key == b"\x03" or whole == b"\x1b\x1b":
-            outcome = outcome or "cancel"
-    return outcome, events, rest
-
-
-def draw_order(names, index, size):
-    note = "  ↑↓ で選ぶ・Shift+↑↓ か J/K で動かす・d で外す・q で保存・Esc で取り消し"
-    screen = [[("リポジトリの順序", "1;4"), (note, "90")], []]
-    if not names:
-        screen.append([("リポジトリがありません", "90")])
-    span = size.columns - 1
-    for i, name in enumerate(names):
-        line = "%2d  %s" % (i + 1, name)
-        screen.append([(pad(line, span), CURSOR_STYLE)] if i == index else [(line, "")])
-    screen = screen[:size.lines]
-    write("\x1b[H" + "\r\n".join(paint(p, True, span) + "\x1b[K" for p in screen) + "\x1b[J")
-
-
-def reorder():
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("herdr-issues: --order needs a terminal", file=sys.stderr)
-        return 2
-    names = order_names(self_tab())
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
-    index, pending, outcome = 0, b"", None
-    try:
-        tty.setraw(fd)
-        write("\x1b[?1049h\x1b[?25l")
-        while outcome is None:
-            draw_order(names, index, os.get_terminal_size())
-            ready, _, _ = select.select([fd], [], [], 0.3)
-            if not ready:
-                # A lone ESC with nothing after it is the Esc key.
-                if pending == b"\x1b":
-                    outcome = "cancel"
-                continue
-            data = os.read(fd, 1024)
-            if not data:
-                outcome = "cancel"
-                break
-            outcome, events, pending = order_input(pending + data)
-            for kind, step in events:
-                if not names:
-                    continue
-                if kind == "move":
-                    index = (index + step) % len(names)
-                elif kind == "drop":
-                    del names[index]
-                    index = min(index, max(len(names) - 1, 0))
-                else:
-                    other = index + step
-                    if 0 <= other < len(names):
-                        names[index], names[other] = names[other], names[index]
-                        index = other
-    except KeyboardInterrupt:
-        outcome = "cancel"
-    finally:
-        try:
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        except termios.error:
-            pass
-        try:
-            write("\x1b[?25h\x1b[?1049l")
-        except OSError:
-            pass
-    if outcome == "save":
-        try:
-            save_order(names)
-        except OSError as e:
-            print("herdr-issues: cannot save the order: %s" % e, file=sys.stderr)
-            return 1
-    return 0
-
-
-code = (once() if sys.argv[1] == "once" else jump(sys.argv[2]) if sys.argv[1] == "jump"
-        else reorder() if sys.argv[1] == "order" else live())
+code = once() if sys.argv[1] == "once" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()
 if RELOAD["now"]:
     os.environ["HERDR_ISSUES_ALL"] = "1" if SHOW["all"] else "0"
     os.execv(sys.argv[2], [sys.argv[2]])
