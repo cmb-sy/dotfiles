@@ -67,6 +67,7 @@ EOF
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
   export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
   export HERDR_ISSUES_GROUPS="$TEST_TMPDIR/groups"
+  export HERDR_ISSUES_LABELS="$TEST_TMPDIR/labels"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
   # Panes' screens (see screen); a pane without one cannot be read.
@@ -1673,4 +1674,18 @@ print("ok")
 PY
   [ "$status" -eq 0 ]
   [ "$output" = "ok" ]
+}
+
+@test "登録されていないラベルを付けたタブは、リポジトリの見出しに出す" {
+  printf '%s\t%s\n' 'b' '基盤まわり' 'c' '消したラベル' > "$HERDR_ISSUES_GROUPS"
+  printf '%s\n' '基盤まわり' > "$HERDR_ISSUES_LABELS"
+  state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 a),$(tab w2:t1 b),$(tab w1:t2 c)" \
+    "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2),$(ag w1:t2 idle s3)"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "app 基盤まわり " ]
+  ! printf '%s\n' "$output" | grep -qF '消したラベル'
 }

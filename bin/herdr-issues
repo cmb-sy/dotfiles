@@ -112,6 +112,9 @@ SUMMARY_WIDTH = 30
 # "<tab label>\t<heading>" per line: rows the user put under a heading of their own (l).
 GROUPS = os.environ.get("HERDR_ISSUES_GROUPS") or os.path.join(
     HOME, ".config", "dotfiles-local", "herdr-issues-groups")
+# One registered label per line, in the order the editor (L) keeps them.
+LABELS = os.environ.get("HERDR_ISSUES_LABELS") or os.path.join(
+    HOME, ".config", "dotfiles-local", "herdr-issues-labels")
 ORDER = os.environ.get("HERDR_ISSUES_ORDER") or os.path.join(
     HOME, ".config", "dotfiles-local", "herdr-issues-order")
 CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "herdr-issues")
@@ -875,10 +878,39 @@ def save_group(label, name):
     os.replace(tmp, GROUPS)
 
 
+def labels():
+    # The registered labels; until the file exists, the names already given to tabs.
+    try:
+        with open(LABELS, encoding="utf-8", errors="replace") as f:
+            names = [clean(l).strip() for l in f]
+    except OSError:
+        names = list(groups().values())
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def save_labels(names):
+    os.makedirs(os.path.dirname(LABELS) or ".", exist_ok=True)
+    tmp = LABELS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join(n + "\n" for n in names))
+    os.replace(tmp, LABELS)
+
+
+def relabel(old, new):
+    # Every tab under label old moves to new; an empty new takes them out.
+    table_ = {k: (new if v == old else v) for k, v in groups().items()}
+    os.makedirs(os.path.dirname(GROUPS) or ".", exist_ok=True)
+    tmp = GROUPS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join("%s\t%s\n" % kv for kv in table_.items() if kv[1]))
+    os.replace(tmp, GROUPS)
+
+
 def heading(r, named):
     # A row's heading: the user's own for its tab label, else its repository.
     # The dxp tree keeps its own heading.
-    return (not r.get("dxp") and r.get("tab") and named.get(r.get("label", "").strip())) or r["ws"]
+    name = not r.get("dxp") and r.get("tab") and named.get(r.get("label", "").strip())
+    return name if name and name in labels() else r["ws"]
 
 
 def fixed_order():
@@ -1075,7 +1107,7 @@ def draw(data, size, chosen, armed=False, notice=None):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l で見出しに入れる・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
+    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l でラベルを付ける・L でラベルの編集・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
@@ -1149,14 +1181,13 @@ def read_input(buf):
             events.append(("all",))
         elif key == b"l":
             events.append(("label",))
+        elif key == b"L":
+            events.append(("labels",))
         elif key in (b"\r", b"\n"):
             events.append(("enter",))
         elif key in (b"q", b"\x03"):
             stop = True
     return stop, events, rest
-
-
-PROMPT = "見出しの名前（Enter で決定・空で外す・Esc で取り消し）: "
 
 
 def take_text(buf, data):
@@ -1175,6 +1206,131 @@ def take_text(buf, data):
         elif c >= b" ":
             buf += c
     return None, buf
+
+
+def keys(fd, pending=b""):
+    # One read's keys as (name, bytes kept): name is up, down, enter, esc, or the
+    # character typed; a lone ESC that nothing follows within 0.3 s is the Esc key.
+    ready, _, _ = select.select([fd], [], [], None if not pending else 0.3)
+    if not ready:
+        return ["esc"], b""
+    data = pending + os.read(fd, 1024)
+    out = []
+    tail = PARTIAL.search(data)
+    done, rest = (data[:tail.start()], data[tail.start():]) if tail else (data, b"")
+    for m in INPUT.finditer(done):
+        key = m.group(6)
+        if m.group(5) is not None:
+            out.append("up" if m.group(5) == b"A" else "down")
+        elif key in (b"\r", b"\n"):
+            out.append("enter")
+        elif key == b"\x03":
+            out.append("esc")
+        elif key is not None:
+            out.append(key.decode("latin-1"))
+    return out, rest
+
+
+def ask_text(fd, title, start=""):
+    # A one-line prompt on the bottom row; the typed text on Enter, None on Esc.
+    buf = start.encode("utf-8")
+    while True:
+        size = os.get_terminal_size()
+        write("\x1b[%d;1H\x1b[K%s" % (size.lines, paint(
+            [(title + ": ", "1;33"), (buf.decode("utf-8", "replace") + "▏", "1")], True, size.columns - 1)))
+        ready, _, _ = select.select([fd], [], [], None)
+        data = os.read(fd, 1024)
+        if data == b"\x1b":
+            ready, _, _ = select.select([fd], [], [], 0.3)
+            if not ready:
+                return None
+            data += os.read(fd, 1024)
+        done, buf = take_text(buf, data)
+        if done is False:
+            return None
+        if done is not None:
+            return clean(done.decode("utf-8", "replace")).strip()
+
+
+def draw_list(title, note, items, index, footer=None):
+    size = os.get_terminal_size()
+    span = size.columns - 1
+    screen = [[(title, "1;4"), ("  " + note, "90")], []]
+    if not items:
+        screen.append([("ラベルがありません。L で登録する", "90")])
+    for i, item in enumerate(items):
+        line = "%2d  %s" % (i + 1, item)
+        screen.append([(pad(line, span), CURSOR_STYLE)] if i == index else [(line, "")])
+    if footer:
+        screen += [[], [(footer, "1;31")]]
+    write("\x1b[H" + "\r\n".join(paint(p, True, span) + "\x1b[K" for p in screen[:size.lines]) + "\x1b[J")
+
+
+def pick_label(fd, current):
+    # l: the label to put the row under, "" to take it out, None when cancelled.
+    names = labels()
+    items = names + ["（ラベルを外す）"]
+    index, pending = (names.index(current) if current in names else 0), b""
+    while True:
+        draw_list("ラベルを選ぶ", "↑↓ で選ぶ・Enter か数字で決定・Esc で取り消し", items, index)
+        got, pending = keys(fd, pending)
+        for k in got:
+            if k in ("up", "k"):
+                index = (index - 1) % len(items)
+            elif k in ("down", "j"):
+                index = (index + 1) % len(items)
+            elif k == "enter":
+                return items[index] if index < len(names) else ""
+            elif k.isdigit() and 1 <= int(k) <= len(items):
+                return items[int(k) - 1] if int(k) <= len(names) else ""
+            elif k in ("esc", "q"):
+                return None
+
+
+def edit_labels(fd):
+    # L: add, rename, delete and order the registered labels; every change is saved at once.
+    names, index, pending, armed = labels(), 0, b"", False
+    while True:
+        warn = "もう一度 d で「%s」を消す（付けていたタブはリポジトリの見出しに戻る）" % names[index] \
+            if armed and names else None
+        draw_list("ラベルの編集", "n で追加・e で名前を変える・dd で消す・J/K で動かす・q で閉じる",
+                  names, index, warn)
+        got, pending = keys(fd, pending)
+        for k in got:
+            was, armed = armed, False
+            if k in ("up", "k") and names:
+                index = (index - 1) % len(names)
+            elif k in ("down", "j") and names:
+                index = (index + 1) % len(names)
+            elif k in ("J", "K") and names:
+                other = index + (1 if k == "J" else -1)
+                if 0 <= other < len(names):
+                    names[index], names[other] = names[other], names[index]
+                    index = other
+                    save_labels(names)
+            elif k == "n":
+                name = ask_text(fd, "追加するラベル")
+                if name and name not in names:
+                    names.append(name)
+                    index = len(names) - 1
+                    save_labels(names)
+            elif k == "e" and names:
+                old = names[index]
+                name = ask_text(fd, "新しい名前", old)
+                if name and name != old and name not in names:
+                    names[index] = name
+                    save_labels(names)
+                    relabel(old, name)
+            elif k == "d" and names:
+                if was:
+                    old = names.pop(index)
+                    index = min(index, max(len(names) - 1, 0))
+                    save_labels(names)
+                    relabel(old, "")
+                else:
+                    armed = True
+            elif k in ("esc", "q"):
+                return
 
 
 def row_of(key, board):
@@ -1305,7 +1461,7 @@ def live():
         threading.Thread(target=fetcher, daemon=True).start()
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
-        board, dirty, armed, typing = None, False, None, None
+        board, dirty, armed = None, False, None
         source, born = sys.argv[2], os.stat(sys.argv[2]).st_mtime
         # A short notice on the top line, gone after NOTICE_FOR seconds or at the next key.
         notice, until = None, 0
@@ -1331,19 +1487,6 @@ def live():
             data = os.read(fd, 1024)
             if not data:
                 return 0
-            if typing is not None:
-                # l asked for a heading: keys go to the name until Enter or Esc.
-                done, typing = take_text(typing, data)
-                if done is not None:
-                    row = row_of(chosen[0], board)
-                    if done is not False and row and row["tab"] and row.get("label", "").strip():
-                        save_group(row["label"].strip(), clean(done.decode("utf-8", "replace")).strip())
-                        wake.set()
-                    typing, notice = None, None
-                else:
-                    notice, until = PROMPT + typing.decode("utf-8", "replace"), float("inf")
-                dirty = True
-                continue
             stop, events, pending = read_input(pending + data)
             for event in events:
                 notice = None
@@ -1372,9 +1515,14 @@ def live():
                     wake.set()
                 elif event[0] == "label" and chosen[0]:
                     row = row_of(chosen[0], board)
-                    if row and row["tab"] and not row.get("dxp"):
-                        typing = b""
-                        notice, until = PROMPT, float("inf")
+                    if row and row["tab"] and not row.get("dxp") and row.get("label", "").strip():
+                        name = pick_label(fd, groups().get(row["label"].strip()))
+                        if name is not None:
+                            save_group(row["label"].strip(), name)
+                            wake.set()
+                elif event[0] == "labels":
+                    edit_labels(fd)
+                    wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
                 elif event[0] == "click" and event[1] in hits:
