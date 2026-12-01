@@ -101,6 +101,8 @@ done
 出典: {会議名} ({YYYY-MM-DD})
 ```
 
+m365-inbox から渡された Teams の投稿は、議事録の候補と同じに扱い 5 から始める。出典行は `出典: Teams（{YYYY-MM-DD}）` にし、投稿の本文・氏名は転記しない。
+
 ### Step 1: 内容とプロジェクトのヒアリング
 
 まずユーザーに **2 つ**を尋ねる（引数で既に渡っていればその分はスキップ）:
@@ -129,9 +131,16 @@ gh pr list --repo Resily/{repo} --state all --limit 10 --json number,title,state
 ```
 
 確認結果から:
-- **重複候補**があれば既存 issue を提示し、`AskUserQuestion`（header: `重複`）で `既存を更新（推奨）` / `別物として新規作成` / `コメントで追記` を選ばせる
+- **重複候補**があれば既存 issue を提示し、`AskUserQuestion`（header: `重複`）で `既存を更新（推奨）` / `タスクとして追記` / `サブ issue にする` / `別物として新規作成` / `コメントで追記` を選ばせる
   - `既存を更新`: 既存 issue の現本文を `gh issue view {number} --repo Resily/{repo} --json title,body` で取り、追記・修正の差分案を提示する。承認後に `gh issue edit {number} --repo Resily/{repo} [--title "..."] [--body "..."]` で更新し、Step 8 へ進む。Step 4〜7c（ボード追加・Status 設定・ラベル・タイプ・優先度/サイズ・milestone）は行わず、既存の item を変えない
   - `コメントで追記`: 追記内容を提示し、承認後に `gh issue comment` で投稿して Step 8 へ進む。Step 4〜7c は行わない
+  - `タスクとして追記`: 既存 issue の現本文を `gh issue view {number} --repo Resily/{repo} --json body` で取り、末尾のタスクリストに `- [ ] …` を 1 行足した本文を提示する（タスクリストが無ければ末尾に作る）。承認後に `gh issue edit {number} --repo Resily/{repo} --body "..."` で更新し、Step 8 へ進む。Step 4〜7c は行わない
+  - `サブ issue にする`: 既存 issue を親として Step 4〜7c で新規作成する。作成後、親の子につなぐ操作を提示し、承認後に実行して Step 8 へ進む:
+    ```bash
+    parent_id=$(gh issue view {親 number} --repo Resily/{repo} --json id --jq .id)
+    child_id=$(gh issue view {新 number} --repo Resily/{repo} --json id --jq .id)
+    gh api graphql -f query='mutation($p:ID!,$c:ID!){addSubIssue(input:{issueId:$p,subIssueId:$c}){issue{number}}}' -f p="$parent_id" -f c="$child_id"
+    ```
   - `別物として新規作成`: Step 4 へ進む
 - 関連する既存 issue があれば、本文に `関連: #{number}` として参照を入れる
 - 直近のコミット/PR から読み取れる実装状況を踏まえ、本文の前提・スコープを調整する
