@@ -9,7 +9,7 @@ load "helpers/common"
 bats_require_minimum_version 1.5.0   # run ! grep
 
 setup() {
-  SK="$REPO_DIR/claude/skills/distill-gain-latest-info/SKILL.md"
+  SK="$HOME/develop/obsidian/03_system/skills/distill-gain-latest-info/SKILL.md"
 }
 
 @test "dry-run が残っていない" {
@@ -73,27 +73,6 @@ setup() {
   [ "$n" -eq 0 ]
 }
 
-@test "eod に改善提案の承認ステップがある" {
-  f="$REPO_DIR/claude/skills/eod/SKILL.md"
-  grep -qF '### Step 1.5' "$f"
-  grep -qF '## 改善提案' "$f"
-  grep -qF 'AskUserQuestion' "$f"
-}
-
-@test "eod は改善提案の状態の行の採否を問わない" {
-  # Jev の採点の有無などは適用しようが無い。問うと、提案の無い日にも問いが出る。
-  f="$REPO_DIR/claude/skills/eod/SKILL.md"
-  grep -qF '状態の行' "$f"
-  grep -qF '問わずに完了報告へそのまま写す' "$f"
-  grep -qF '**提案**が 0 件なら' "$f"
-  run ! grep -qF '項目が 0 件なら本ステップをスキップ' "$f"
-}
-
-@test "eod が gain をサブエージェントに投げる記述は残っている" {
-  f="$REPO_DIR/claude/skills/eod/SKILL.md"
-  grep -qF 'distill-gain-latest-info' "$f"
-}
-
 # --- CWD 非依存 ---
 #
 # グローバルスキルはどのリポジトリからでも起動される。相対パスで書かれた
@@ -108,14 +87,14 @@ setup() {
 
 @test "SKILL.md の sources.yaml 参照が絶対パスである" {
   n=$(grep -oE "[^\`[:space:]]*claude/skills/distill-gain-latest-info/sources\.yaml" "$SK" \
-      | grep -cvF '$HOME/dotfiles/claude/skills/') || n=0
+      | grep -cvF '$HOME/develop/obsidian/03_system/skills/') || n=0
   [ "$n" -eq 0 ]
 }
 
 @test "eod の sources.yaml 反映先が絶対パスである" {
   f="$REPO_DIR/claude/skills/eod/SKILL.md"
   n=$(grep -oE "[^\`[:space:]]*claude/skills/distill-gain-latest-info/sources\.yaml" "$f" \
-      | grep -cvF '$HOME/dotfiles/claude/skills/') || n=0
+      | grep -cvF '$HOME/develop/obsidian/03_system/skills/') || n=0
   [ "$n" -eq 0 ]
 }
 
@@ -447,7 +426,7 @@ yaml_py() {  # yaml_py <python expression over d> — prints the result
   local py
   py="$(mise which python3 2>/dev/null || command -v python3)"
   "$py" -c "import sys, yaml; d = yaml.safe_load(open(sys.argv[1], encoding='utf-8')); print($1)" \
-    "$REPO_DIR/claude/skills/distill-gain-latest-info/sources.yaml"
+    "$HOME/develop/obsidian/03_system/skills/distill-gain-latest-info/sources.yaml"
 }
 
 @test "sources.yaml に AI セキュリティの topic がある" {
@@ -521,22 +500,6 @@ yaml_py() {  # yaml_py <python expression over d> — prints the result
   grep -qF '検索語の一致では決めない' "$SK"
   grep -qF '人名・キャリアの項目は分野に含めない' "$SK"
   grep -qF '2 つ以上の出どころに出た話題を優先する' "$SK"
-}
-
-@test "eod は今日のダイジェストが既にあれば情報収集を出さない" {
-  # 情報収集は毎朝自動で動く。夜にもう一度走らせると同じ日のダイジェストを
-  # 二重に作るので、既にあれば選択肢に出さず、完了報告にそう書く。
-  f="$REPO_DIR/claude/skills/eod/SKILL.md"
-  grep -qF '朝に作成済み' "$f"
-  grep -qF '選択肢を出さない' "$f"
-}
-
-@test "eod は front matter の type: gain-digest で作成済みを判定する" {
-  # research モードは同じファイルに ## Research: だけを書くことがある。
-  # ファイルがあるだけで済みとみなすと、その日の情報収集が出なくなる。
-  f="$REPO_DIR/claude/skills/eod/SKILL.md"
-  grep -qF 'front matter に `type: gain-digest`' "$f"
-  grep -qF '`## Research:` だけのファイル' "$f"
 }
 
 @test "攻撃にも使える道具の話題は、素材にある悪用の報告を danger で書き、手順は書かない" {

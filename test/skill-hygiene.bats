@@ -187,8 +187,9 @@ employer_repo_findings() {
 
 @test "勤務先固有の一覧を外したスキルは、ローカル設定を読む宣言を持つ" {
   missing=""
-  for skill in github-issues eod distill-gain-latest-info; do
-    n=$(grep -cF "~/.config/dotfiles-local/$skill.md" "$REPO_DIR/claude/skills/$skill/SKILL.md") || n=0
+  for f in "$REPO_DIR/claude/skills/github-issues/SKILL.md" "$REPO_DIR/claude/skills/eod/SKILL.md" "$HOME/develop/obsidian/03_system/skills/distill-gain-latest-info/SKILL.md"; do
+    skill=$(basename "$(dirname "$f")")
+    n=$(grep -cF "~/.config/dotfiles-local/$skill.md" "$f") || n=0
     [ "$n" -gt 0 ] || missing="$missing $skill"
   done
   [ -z "$missing" ] || { echo "ローカル設定を読む宣言が無い:$missing"; return 1; }
