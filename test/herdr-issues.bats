@@ -182,10 +182,13 @@ print(json.dumps(line, ensure_ascii=False))' "$2" "$(iso $((NOW - DAY)))" "${3:-
 # reads "|<issue>|<time>|<summary>".
 # The agent state and the tag (【作業中】…) are left out; their own tests read them with states.
 cells() {
-  printf '%s\n' "$output" | sed -E 's/  +/|/g' \
+  printf '%s\n' "$output" | sed -E 's/ *│ */|/g; s/  +/|/g; s/\|\|+/|/g; s/\|$//' \
     | sed -E 's/\|【(作業中|あなた待ち|相手待ち|優先待ち|未着手|済み|指示待ち)】[^|]*//'
 }
-states() { printf '%s\n' "$output" | sed -E 's/  +/|/g'; }
+states() { printf '%s\n' "$output" | sed -E 's/ *│ */|/g; s/  +/|/g; s/\|\|+/|/g; s/\|$//'; }
+
+# dashes <n>: n box-drawing horizontals, as the dxp table's rule draws them.
+dashes() { printf '─%.0s' $(seq 1 "$1"); }
 
 # tty_once: --once in a 24x160 pty, so the colours show; prints the raw output.
 tty_once() {
@@ -795,7 +798,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(rows | sed -E 's/  +/|/g')" = "$(printf '%s\n' \
+  [ "$(states | grep '^|#')" = "$(printf '%s\n' \
     '|#2541|【あなた待ち】|−|判断の依頼|並び順の確認' \
     '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' \
     '|#2501|【優先待ち】|−|#2214 が先|通知の文面を直す' \
@@ -816,7 +819,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/mark-calls"\nexit 1\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/path/herdr"
   chmod +x "$TEST_TMPDIR/path/herdr"
   export PATH="$TEST_TMPDIR/path:$PATH"
-  run board 24 100 "wait:通知の文面を直す" "cursor:#2214" key:j "cursor:#2501" 'key:\r' "wait:タブがありません" \
+  run board 24 120 "wait:通知の文面を直す" "cursor:#2214" key:j "cursor:#2501" 'key:\r' "wait:タブがありません" \
     key:d key:d key:g "gone:タブがありません" "click:通知の文面を直す" "wait:タブがありません" key:k "cursor:#2214" 'key:\r' key:q
   [ "${lines[0]}" = "status=0" ]
   no_missed
@@ -855,15 +858,32 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' dxp \
-    "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用者のログイン後に 403 になる' '')" \
-    "$(printf '  #2501  【優先待ち】  −%6sとても長い中身がここに…%29s人事グループ権限の解除モーダル' '' '')" \
+    "$(printf '  番号  │ 状態%8s │ 更新  │ 中身%20s │ PR%22s │ 題名' '' '' '')" \
+    "  $(dashes 6)┼$(dashes 14)┼$(dashes 7)┼$(dashes 26)┼$(dashes 26)┼$(dashes 5)" \
+    "$(printf '  #2413 │ 【相手待ち】 │ 1分前 │ PR #2543 のレビュー%5s │ PR #2543【レビュー待ち】 │ 利用停止した利用者のログイン後に 403 になる' '')" \
+    "$(printf '  #2501 │ 【優先待ち】 │ −%4s │ とても長い中身がここに…%1s │ %24s │ 人事グループ権限の解除モーダル' '' '' '')" \
     '' app '  alpha  【指示待ち】  2分前')" ]
   # The title fills what the screen leaves and is cut there.
   run env COLUMNS=100 "$CMD" --once
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qxF "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用…' '')"
+  printf '%s\n' "$output" | grep -qxF "$(printf '  #2413 │ 【相手待ち】 │ 1分前 │ PR #2543 のレビュー%5s │ PR #2543【レビュー待ち】 │ 利用停止した…' '')"
   # A title from the state file needs no gh lookup, and Claude's reply is not shown beside it.
   [ ! -e "$TEST_TMPDIR/gh-calls" ]
+}
+
+@test "dxp の表の見出しは太字・区切りは薄い字で、見出しと罫線の行はカーソルが飛ばす" {
+  dxp_repo
+  dxp_status "$NOW" '"2214": {"label": "相手待ち", "title": "題 A"}, "2501": {"label": "優先待ち", "title": "題 B"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  run tty_once
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF $'\e[1m番号'
+  printf '%s' "$output" | grep -qF $'\e[90m │ \e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m  ───'
+  run board 24 120 "wait:題名" "cursor:#2214" key:k "cursor:#2501" key:j "cursor:#2214" key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
 }
 
 @test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
