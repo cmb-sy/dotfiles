@@ -104,7 +104,7 @@ SUMMARY = os.environ.get("HERDR_ISSUES_SUMMARY") or os.path.join(
 SUMMARY_MODES = ("last", "title", "none")
 SUMMARY_WIDTH = 30
 # Repository names, one per line, in the order their sections always take.
-# "<tab label>\t<heading>" per line: rows the user put under a heading of their own (l).
+# "<session:id or tab label>\t<label>" per line: rows the user put under a heading of their own (l).
 GROUPS = os.environ.get("HERDR_ISSUES_GROUPS") or os.path.join(
     HOME, ".config", "dotfiles-local", "herdr-issues-groups")
 # One registered label per line, in the order the editor (L) keeps them.
@@ -137,10 +137,9 @@ CACHE_TTL = 600
 # HERDR_ISSUES_AI=0 turns it off; HERDR_ISSUES_AI_CMD replaces the command
 # (it reads the reply on stdin and prints the sentence).
 AI_ON = os.environ.get("HERDR_ISSUES_AI", "1") != "0"
-AI_PROMPT = "標準入力は作業の報告。何をしたかが分かる日本語の1文（30字以内・句点なし）にまとめ、その文だけを出力せよ"
+AI_PROMPT = "標準入力は作業の報告。何をしたかが分かる日本語の1文（50字以内・句点なし）にまとめ、その文だけを出力せよ"
 AI_CMD = os.environ.get("HERDR_ISSUES_AI_CMD")
 AI_INPUT = 1500
-AI_WIDTH = 40
 AI = {"cache": None, "busy": set(), "lock": threading.Lock(), "sync": False}
 # A failed gh lookup is retried after this long, not on every redraw.
 RETRY_AFTER = 60
@@ -411,8 +410,10 @@ def ai_cache():
         try:
             with open(ai_file(), encoding="utf-8") as f:
                 data = json.load(f)
+            # A sentence cut short (…) is asked for again, whole.
             AI["cache"] = {k: v for k, v in data.items()
-                           if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)} \
+                           if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)
+                           and not v[1].endswith("…")} \
                 if isinstance(data, dict) else {}
         except (OSError, ValueError):
             AI["cache"] = {}
@@ -431,7 +432,7 @@ def ai_run(path, digest, text):
         if line:
             with AI["lock"]:
                 cache = ai_cache()
-                cache[path] = [digest, shorten(line.rstrip("。．"), AI_WIDTH)]
+                cache[path] = [digest, line.rstrip("。．")]
                 os.makedirs(CACHE, exist_ok=True)
                 tmp = ai_file() + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
@@ -980,12 +981,26 @@ def groups():
     return out
 
 
-def save_group(label, name):
-    # Put the tab label under that heading; an empty name takes it out of its heading.
+def group_key(r):
+    # What a label is tied to: the Claude session, which a renamed tab or a
+    # resumed Claude keeps; the tab label only for a tab without a session.
+    path = r.get("path")
+    return "session:" + os.path.splitext(os.path.basename(path))[0] if path \
+        else (r.get("label") or "").strip()
+
+
+def label_of(r, named):
+    # The label given to the row: by its session, else by a tab label saved before.
+    return named.get(group_key(r)) or named.get((r.get("label") or "").strip())
+
+
+def save_group(r, name):
+    # Put the row under that label; an empty name takes it out of its label.
     table_ = groups()
-    table_.pop(label, None)
+    table_.pop(group_key(r), None)
+    table_.pop((r.get("label") or "").strip(), None)
     if name:
-        table_[label] = name
+        table_[group_key(r)] = name
     os.makedirs(os.path.dirname(GROUPS) or ".", exist_ok=True)
     tmp = GROUPS + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -1030,7 +1045,7 @@ def heading(r, named):
     if r.get("dxp"):
         return r["ws"]
     registered = labels()
-    name = r.get("tab") and named.get(r.get("label", "").strip())
+    name = r.get("tab") and label_of(r, named)
     if name and name in registered:
         return name
     if not registered:
@@ -1642,10 +1657,10 @@ def live():
                     wake.set()
                 elif event[0] == "label" and chosen[0]:
                     row = row_of(chosen[0], board)
-                    if row and row["tab"] and not row.get("dxp") and row.get("label", "").strip():
-                        name = pick_label(fd, groups().get(row["label"].strip()))
+                    if row and row["tab"] and not row.get("dxp") and group_key(row):
+                        name = pick_label(fd, label_of(row, groups()))
                         if name is not None:
-                            save_group(row["label"].strip(), name)
+                            save_group(row, name)
                             wake.set()
                 elif event[0] == "labels":
                     edit_labels(fd)
