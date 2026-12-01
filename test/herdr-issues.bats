@@ -866,6 +866,26 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ ! -e "$TEST_TMPDIR/gh-calls" ]
 }
 
+@test "状態ファイルの handed_over にある番号の dxp の行は、タブがあってもなくても出さない" {
+  dxp_repo
+  repo ra o/a
+  printf '{"written_at": %s, "handed_over": [2413, "2501", "x", true, 0],
+    "issues": {"2214": {"label": "相手待ち"}, "2501": {"label": "優先待ち"}, "2544": {"label": "未着手"}}}' "$NOW" \
+    > "$HERDR_ISSUES_STATUS_FILE"
+  state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2214),$(tab w1:t2 2413),$(tab w1:t3 2600),$(tab w2:t1 '#2413 別の課題')" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w2:t1 idle s4 "$TEST_TMPDIR/ra")"
+  for i in 1 2 3 4; do log_at "s$i" $((i * 60)); done
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(order '#2[0-9]+')" = "#2214 #2544 #2600 #2413 " ]
+  # A dxp tab the file knows nothing of stays as it was.
+  states | grep -qxF "|#2600|【指示待ち】|3分前|Resily/dxp の題 2600"
+  # The other repository's #2413 is not dxp's.
+  states | grep -qxF "|#2413|【指示待ち】|4分前|別の課題 — o/a の題 2413"
+  # Nothing handed over is left to count as stale either.
+  [ "$(printf '%s\n' "$output" | grep -c '放置')" -eq 0 ]
+}
+
 @test "状態ファイルの中身と入力欄の文字の制御文字は端末に流さない" {
   dxp_repo
   dxp_status "$NOW" "\"2214\": {\"label\": \"相手待ち\", \"detail\": \"赤$(u 001b)[31mい中身$(u 202e)\"}"

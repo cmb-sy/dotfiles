@@ -38,7 +38,8 @@
 # asked for, giving way only to a working or blocked Claude), else 【指示待ち】.
 # Every redraw looks at the sync's file and reads it again once it changed,
 # so each sync shows without restarting the board. Every
-# issue in that file is a row of the dxp section, a tab on it or not; a row
+# issue in that file is a row of the dxp section, a tab on it or not, but one
+# the file lists as handed_over leaves the section with its tab; a row
 # without a tab has no time, and Enter on it only says タブがありません on
 # the top line. A dxp row puts what to do and its PR in fixed columns, then
 # the issue's title as dxp-sync shortens it out to the edge (Claude's last
@@ -615,7 +616,7 @@ def dxp_status(t):
     # the note saying how many hours old the file is once older than
     # STALE_AFTER; all empty when the file is missing or malformed. Every
     # redraw looks at the file, and reads it again only once it changed.
-    empty = {"issues": {}, "titles": {}, "prs": {}, "note": ""}
+    empty = {"issues": {}, "titles": {}, "prs": {}, "handed": set(), "note": ""}
     try:
         st = os.stat(STATUS_FILE)
     except OSError:
@@ -654,7 +655,11 @@ def read_status():
         # "PR なし" says nothing the empty column does not.
         if isinstance(entry.get("pr"), str) and clean(entry["pr"]) not in ("", "PR なし"):
             prs[int(key)] = clean(entry["pr"])
-    return {"written": written, "issues": out, "titles": titles, "prs": prs}
+    # Issues handed over to someone else, which the board no longer shows.
+    handed = data.get("handed_over")
+    handed = {int(n) for n in handed if (isinstance(n, int) and not isinstance(n, bool) and n > 0)
+              or (isinstance(n, str) and re.fullmatch(r"[1-9][0-9]*", n))} if isinstance(handed, list) else set()
+    return {"written": written, "issues": out, "titles": titles, "prs": prs, "handed": handed}
 
 
 def build(t, me):
@@ -736,12 +741,14 @@ def build(t, me):
     sync, titled = status["issues"], status["titles"]
     # Every issue in the sync's file is a row, with a tab on it or without,
     # in the section of the dxp tabs.
+    # An issue handed over to someone else leaves the dxp section, tab or not.
+    rows = [r for r in rows if not (r["dxp"] and r["number"] in status["handed"])]
     have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
     home = next((r["ws"] for r in rows if r["dxp"]), None) \
         or next((w for w, repo in mapped.items() if repo == DXP_REPO), DXP_REPO.split("/")[1])
     rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
               "ws": home, "status": "", "number": n, "repo": DXP_REPO, "dxp": True, "agents": [],
-              "count": 0} for n in sorted(sync) if n not in have]
+              "count": 0} for n in sorted(sync) if n not in have and n not in status["handed"]]
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
