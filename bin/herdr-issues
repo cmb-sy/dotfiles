@@ -576,6 +576,30 @@ def repo_of(cwd):
     return slugs[cwd]
 
 
+tops = {}
+
+
+def where_of(cwd):
+    # The name of the repository Claude works in: its origin's name, else the
+    # checkout's folder name, or None outside git.
+    slug = repo_of(cwd)
+    if slug:
+        return slug.split("/")[1]
+    if not cwd:
+        return None
+    if cwd not in tops:
+        tops[cwd] = None
+        try:
+            p = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                               stdin=subprocess.DEVNULL, capture_output=True,
+                               encoding="utf-8", errors="replace", timeout=5)
+            if p.returncode == 0 and p.stdout.strip():
+                tops[cwd] = os.path.basename(p.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return tops[cwd]
+
+
 def valid(info):
     if isinstance(info, dict) and isinstance(info.get("title"), str):
         return {"title": info["title"]}
@@ -805,6 +829,7 @@ def build(t, me):
             "path": path,
             "pane": pane,
             "ws": names.get(wid) or "−",
+            "where": next((w for w in (where_of(text(a.get("cwd"))) for a in crew) if w), None),
             "status": busiest(a["status"] for a in staff),
             "number": number,
             "repo": repo,
@@ -1022,7 +1047,8 @@ def sections(rows):
     by, named = {}, groups()
     for r in rows:
         name = heading(r, named)
-        r["repo_col"] = r["ws"] if name != r["ws"] else ""
+        # Under a label, the repository Claude works in; the workspace when unknown.
+        r["repo_col"] = (r.get("where") or r["ws"]) if name != r["ws"] else ""
         by.setdefault(name, []).append(r)
     for group in by.values():
         # Fixed places: rows keep their order however recently they moved.
