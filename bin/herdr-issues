@@ -109,6 +109,9 @@ SUMMARY = os.environ.get("HERDR_ISSUES_SUMMARY") or os.path.join(
 SUMMARY_MODES = ("last", "title", "none")
 SUMMARY_WIDTH = 30
 # Repository names, one per line, in the order their sections always take.
+# "<tab label>\t<heading>" per line: rows the user put under a heading of their own (l).
+GROUPS = os.environ.get("HERDR_ISSUES_GROUPS") or os.path.join(
+    HOME, ".config", "dotfiles-local", "herdr-issues-groups")
 ORDER = os.environ.get("HERDR_ISSUES_ORDER") or os.path.join(
     HOME, ".config", "dotfiles-local", "herdr-issues-order")
 CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "herdr-issues")
@@ -845,6 +848,39 @@ def newest(r):
     return r["last"] is None, -(r["last"] or 0)
 
 
+def groups():
+    # {tab label: heading} from GROUPS; lines without a tab or with an empty side are skipped.
+    out = {}
+    try:
+        with open(GROUPS, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                label, sep, name = line.rstrip("\n").partition("\t")
+                if sep and label.strip() and clean(name).strip():
+                    out[label.strip()] = clean(name).strip()
+    except OSError:
+        pass
+    return out
+
+
+def save_group(label, name):
+    # Put the tab label under that heading; an empty name takes it out of its heading.
+    table_ = groups()
+    table_.pop(label, None)
+    if name:
+        table_[label] = name
+    os.makedirs(os.path.dirname(GROUPS) or ".", exist_ok=True)
+    tmp = GROUPS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("".join("%s\t%s\n" % kv for kv in table_.items()))
+    os.replace(tmp, GROUPS)
+
+
+def heading(r, named):
+    # A row's heading: the user's own for its tab label, else its repository.
+    # The dxp tree keeps its own heading.
+    return (not r.get("dxp") and r.get("tab") and named.get(r.get("label", "").strip())) or r["ws"]
+
+
 def fixed_order():
     # {name: position} from ORDER; blank lines and "#" comments are skipped.
     try:
@@ -859,9 +895,9 @@ def sections(rows):
     # [(repository, rows)]: registered repositories in their fixed order, then
     # the rest newest first; rows inside a repository newest first, but in a
     # repository holding Resily/dxp issues by URGENCY first.
-    by = {}
+    by, named = {}, groups()
     for r in rows:
-        by.setdefault(r["ws"], []).append(r)
+        by.setdefault(heading(r, named), []).append(r)
     for group in by.values():
         group.sort(key=newest)
     order = fixed_order()
@@ -1039,7 +1075,7 @@ def draw(data, size, chosen, armed=False, notice=None):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
+    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l で見出しに入れる・a で今日だけ／全部・Cmd+Ctrl+L で並べ替え・q で終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
@@ -1111,11 +1147,34 @@ def read_input(buf):
             events.append(("green",))
         elif key == b"a":
             events.append(("all",))
+        elif key == b"l":
+            events.append(("label",))
         elif key in (b"\r", b"\n"):
             events.append(("enter",))
         elif key in (b"q", b"\x03"):
             stop = True
     return stop, events, rest
+
+
+PROMPT = "見出しの名前（Enter で決定・空で外す・Esc で取り消し）: "
+
+
+def take_text(buf, data):
+    # (result, buffer): result is the typed bytes on Enter, False on Esc or
+    # Ctrl+C, None while typing. Escape sequences (arrows, mouse) are dropped.
+    data = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1bO.", b"", data)
+    for i in range(len(data)):
+        c = data[i:i + 1]
+        if c in (b"\r", b"\n"):
+            return buf, buf
+        if c in (b"\x1b", b"\x03"):
+            return False, buf
+        if c in (b"\x7f", b"\x08"):
+            # Drop one whole character, not one byte of it.
+            buf = buf.decode("utf-8", "ignore")[:-1].encode("utf-8")
+        elif c >= b" ":
+            buf += c
+    return None, buf
 
 
 def row_of(key, board):
@@ -1246,7 +1305,7 @@ def live():
         threading.Thread(target=fetcher, daemon=True).start()
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
-        board, dirty, armed = None, False, None
+        board, dirty, armed, typing = None, False, None, None
         source, born = sys.argv[2], os.stat(sys.argv[2]).st_mtime
         # A short notice on the top line, gone after NOTICE_FOR seconds or at the next key.
         notice, until = None, 0
@@ -1272,6 +1331,19 @@ def live():
             data = os.read(fd, 1024)
             if not data:
                 return 0
+            if typing is not None:
+                # l asked for a heading: keys go to the name until Enter or Esc.
+                done, typing = take_text(typing, data)
+                if done is not None:
+                    row = row_of(chosen[0], board)
+                    if done is not False and row and row["tab"] and row.get("label", "").strip():
+                        save_group(row["label"].strip(), clean(done.decode("utf-8", "replace")).strip())
+                        wake.set()
+                    typing, notice = None, None
+                else:
+                    notice, until = PROMPT + typing.decode("utf-8", "replace"), float("inf")
+                dirty = True
+                continue
             stop, events, pending = read_input(pending + data)
             for event in events:
                 notice = None
@@ -1298,6 +1370,11 @@ def live():
                 elif event[0] == "all":
                     SHOW["all"] = not SHOW["all"]
                     wake.set()
+                elif event[0] == "label" and chosen[0]:
+                    row = row_of(chosen[0], board)
+                    if row and row["tab"] and not row.get("dxp"):
+                        typing = b""
+                        notice, until = PROMPT, float("inf")
                 elif event[0] == "enter" and chosen[0]:
                     notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
                 elif event[0] == "click" and event[1] in hits:

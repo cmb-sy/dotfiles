@@ -66,6 +66,7 @@ EOF
   export HERDR_ISSUES_NOW="$NOW"
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
   export HERDR_ISSUES_ORDER="$TEST_TMPDIR/order"
+  export HERDR_ISSUES_GROUPS="$TEST_TMPDIR/groups"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
   # Panes' screens (see screen); a pane without one cannot be read.
@@ -1637,4 +1638,39 @@ board_proc() {
 @test "--order: 端末でなければ 2 で終わる" {
   run "$CMD" --order </dev/null
   [ "$status" -eq 2 ]
+}
+
+@test "見出しを付けたタブは、その名前の見出しの下に出し、並べ替えの順にも従う" {
+  printf '%s\t%s\n' 'b' '基盤まわり' 'c' '基盤まわり' 'x' '' > "$HERDR_ISSUES_GROUPS"
+  printf '%s\n' '基盤まわり' 'app' > "$HERDR_ISSUES_ORDER"
+  state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 a),$(tab w2:t1 b),$(tab w1:t2 c)" \
+    "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2),$(ag w1:t2 idle s3)"
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり app " ]
+  printf '%s\n' "$output" | grep -A2 -xF '基盤まわり' | grep -qF '  b'
+  printf '%s\n' "$output" | grep -A2 -xF '基盤まわり' | grep -qF '  c'
+}
+
+@test "見出しの名前は Enter で決まり、Esc で取り消し、Backspace は 1 文字ずつ消す" {
+  run python3 - "$CMD" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+# Only take_text, lifted out of the embedded program.
+fn = re.search(r"^def take_text\(.*?(?=^\S)", src, re.S | re.M).group(0)
+ns = {"re": re}
+exec(fn, ns)
+t = ns["take_text"]
+assert t(b"", "基盤".encode()) == (None, "基盤".encode())
+assert t("基盤".encode(), b"\x7f") == (None, "基".encode())
+assert t("基".encode(), b"\r") == ("基".encode(), "基".encode())
+assert t(b"ab", b"\x1b")[0] is False
+assert t(b"ab", b"\x1b[A") == (None, b"ab")
+print("ok")
+PY
+  [ "$status" -eq 0 ]
+  [ "$output" = "ok" ]
 }
