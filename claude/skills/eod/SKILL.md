@@ -9,7 +9,7 @@ argument-hint: "[--catch-up [YYYY-MM-DD]] [--exclude <キーワード>...]"
 user-invocable: true
 ---
 
-その日の作業を1コマンドで締める。**daily-log → 翌日デイリー作成 → 翌日タスク整理（未完了の行の引き継ぎ＋GitHub issue 紐付け）→ Obsidian vault commit/push** を順次実行する。
+その日の作業を1コマンドで締める。**daily-log → 翌日デイリー作成 → 翌日タスク整理（未完了の行の引き継ぎ＋GitHub issue 紐付け）→ dxp-sync・aitf-sync の画面 → Obsidian vault commit/push** を順次実行する。
 
 ## Options
 
@@ -36,7 +36,7 @@ python3 $HOME/develop/obsidian/03_system/skills/workday/workday.py prev --iso
 | ステップ | 後追いモードでの扱い |
 |---|---|
 | Step 3 daily-log | **成果だけを書く。** 追記の問いかけ（daily-log Step 4）、概要の更新（同 Step 6）は実施しない |
-| Step 5・6 | 実施しない |
+| Step 5・6・6.9 | 実施しない |
 | Step 7 | **対象日のデイリー 1 ファイルだけ**を add してコミットし push する |
 
 Step 7 で `add -A` を使わないのは、別のセッションや当日のデイリーの編集中の変更を巻き込まないため。
@@ -159,6 +159,19 @@ Step 5 の翌日デイリー（既に存在していた場合も対象）の `##
 - 既にある issue リンクは原文を保持する。照合はリンクを持たない行だけが対象
 - 翌日デイリーにタスク行が既に書かれている場合は、文言を保持したまま重複追加を避ける
 - `## 今日やること` 以外のセクションは変更しない
+
+### Step 6.9: dxp-sync と aitf-sync の画面を出す
+
+Step 7 の commit より前に、2 つの skill をそれぞれの手順どおりに実行する。尋ねずに実行する。
+
+| 順 | skill | 実行のしかた |
+|---|---|---|
+| 1 | dxp-sync | `--apply --eod` で同期し、優先ごとの全体像を出す（`--eod` を付けないと今日のデイリーが変わる） |
+| 2 | aitf-sync | 引数なしでプロジェクトの一覧を出す（GitHub への書き込みはしない） |
+
+- 出た画面（表）は要約せず、そのまま会話に出す。完了報告より前に置く
+- どちらかが失敗しても止めずに Step 7 へ進み、完了報告に理由を書く
+- 同期でできた vault の変更は Step 7 の commit に入れる
 
 ### Step 7: Obsidian vault を commit & push
 
