@@ -1708,3 +1708,17 @@ PY
   printf '%s\n' "$output" | grep -A1 -xF '基盤まわり' | grep -qF '新しい名前'
   ! printf '%s\n' "$output" | grep -A1 -xF '基盤まわり' | grep -qF 'other'
 }
+
+@test "タブ名で覚えたラベルは、見つけた時点で会話に移し、その後タブ名を変えても外れない" {
+  printf '%s\n' '基盤まわり' > "$HERDR_ISSUES_LABELS"
+  printf 'old-name\t基盤まわり\n' > "$HERDR_ISSUES_GROUPS"
+  state "$(ws w1 app)" "$(tab w1:t1 old-name),$(tab w1:t2 other)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  log_at s1 60
+  log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HERDR_ISSUES_GROUPS")" = "$(printf 'session:s1\t基盤まわり')" ]
+  state "$(ws w1 app)" "$(tab w1:t1 new-name),$(tab w1:t2 other)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  run "$CMD" --once
+  printf '%s\n' "$output" | grep -A1 -xF '基盤まわり' | grep -qF 'new-name'
+}

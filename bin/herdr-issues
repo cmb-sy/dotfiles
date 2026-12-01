@@ -990,8 +990,20 @@ def group_key(r):
 
 
 def label_of(r, named):
-    # The label given to the row: by its session, else by a tab label saved before.
-    return named.get(group_key(r)) or named.get((r.get("label") or "").strip())
+    # The label given to the row: by its session, else by a tab label saved
+    # before; one found by its tab label moves onto the session at once, so a
+    # later rename of the tab keeps it.
+    key, old = group_key(r), (r.get("label") or "").strip()
+    if key in named:
+        return named[key]
+    if old in named and key.startswith("session:"):
+        try:
+            save_group(r, named[old])
+            named[key] = named.pop(old)
+            return named[key]
+        except OSError:
+            pass
+    return named.get(old)
 
 
 def save_group(r, name):
