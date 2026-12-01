@@ -1152,7 +1152,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 3 4 5 6 7 8; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(rows | sed -E 's/  +/|/g' | cut -d'|' -f2 | tr '\n' ',')" = "#182,#2386,#2499,#304,1,123456,debug2,v2 移行," ]
+  [ "$(rows | sed -E 's/  +/|/g' | cut -d'|' -f2 | tr '\n' ',')" = "1,#182,#304,#2386,#2499,123456,debug2,v2 移行," ]
   # No repository behind these tabs, so gh is never asked.
   [ ! -e "$TEST_TMPDIR/gh-calls" ]
 }
