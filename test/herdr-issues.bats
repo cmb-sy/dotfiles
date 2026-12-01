@@ -1067,7 +1067,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(heads | tr '\n' ' ')" = "bbb ddd ccc aaa " ]
 }
 
-@test "リポジトリの中は新しい順に並べ、印や herdr の状態では並べ替えない" {
+@test "リポジトリの中は名前順に並べ、新しさや印や herdr の状態では並べ替えない" {
   state "$(ws w1 🤖app)" \
     "$(tab w1:t1 '📤alpha'),$(tab w1:t2 beta),$(tab w1:t3 gamma),$(tab w1:t4 delta),$(tab w1:t5 epsilon)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 working s2),$(ag w1:t3 idle s3),$(ag w1:t4 blocked s4),$(ag w1:t5 idle s5)"
@@ -1077,8 +1077,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s5 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  # gamma has no transcript, so its time is unknown and it goes last.
-  [ "$(order 'alpha|beta|gamma|delta|epsilon')" = "beta epsilon delta alpha gamma " ]
+  # gamma has no transcript, yet it keeps its place by name.
+  [ "$(order 'alpha|beta|gamma|delta|epsilon')" = "alpha beta delta epsilon gamma " ]
 }
 
 @test "--once は COLUMNS の幅で、無ければ 160 桁で行を切って … を付ける" {
@@ -1152,7 +1152,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 3 4 5 6 7 8; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(rows | sed -E 's/  +/|/g' | cut -d'|' -f2 | tr '\n' ',')" = "#304,#182,#2386,#2499,debug2,1,v2 移行,123456," ]
+  [ "$(rows | sed -E 's/  +/|/g' | cut -d'|' -f2 | tr '\n' ',')" = "#182,#2386,#2499,#304,1,123456,debug2,v2 移行," ]
   # No repository behind these tabs, so gh is never asked.
   [ ! -e "$TEST_TMPDIR/gh-calls" ]
 }
@@ -1239,7 +1239,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   cells | grep -qxF "|beta|5分前"
   cells | grep -qxF "|alpha|−"
-  [ "$(order 'alpha|beta')" = "beta alpha " ]
+  [ "$(order 'alpha|beta')" = "alpha beta " ]
 }
 
 @test "gh が失敗しても一覧を出し、概要はタブ名の残りにする" {
@@ -1422,13 +1422,29 @@ two_repos() {
   no_missed
 }
 
-@test "並びが変わってもカーソルは同じタブに付いていく" {
+@test "新しいタブが前に入って並びがずれても、カーソルは同じタブに付いていく" {
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4)"
+  for i in 1 2 3 4; do log_at "s$i" $((i * 60)); done
+  printf '%s' "$FAKE_TABS" > "$TEST_TMPDIR/tabs.json"
+  export FAKE_TABS_FILE="$TEST_TMPDIR/tabs.json"
+  # aaa sorts before alpha, so every row below it moves down one line.
+  printf '{"result":{"tabs":[%s,%s,%s,%s]}}' "$(tab w1:t1 alpha)" "$(tab w1:t2 beta)" "$(tab w1:t3 gamma)" \
+    "$(tab w1:t4 aaa)" > "$TEST_TMPDIR/four.json"
+  run board 24 100 wait:gamma cursor:alpha key:j cursor:beta "exec:cp $TEST_TMPDIR/four.json $TEST_TMPDIR/tabs.json" \
+    wait:aaa cursor:beta key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+  [ "$(order 'aaa|alpha|beta|gamma')" = "aaa alpha beta gamma " ]
+}
+
+@test "古い行が一番新しくなっても並びは変わらず、カーソルも同じタブに留まる" {
   state "$(ws w1 🤖dots)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
   log_at s1 60
   log_at s2 120
   log_at s3 180
-  # gamma becomes the newest, so the order turns into gamma, alpha, beta.
+  # gamma, the oldest, becomes the newest.
   cp "$(tx s3)" "$TEST_TMPDIR/s3-new.jsonl"
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"timestamp":"%s"}\n' \
     "$(iso $((NOW - 10)))" >> "$TEST_TMPDIR/s3-new.jsonl"
@@ -1436,7 +1452,7 @@ two_repos() {
     wait:たった今 cursor:beta key:q
   [ "${lines[0]}" = "status=0" ]
   no_missed
-  [ "$(order 'alpha|beta|gamma')" = "gamma alpha beta " ]
+  [ "$(order 'alpha|beta|gamma')" = "alpha beta gamma " ]
 }
 
 @test "カーソルのタブが消えたら同じ位置に留まる" {
@@ -1486,8 +1502,9 @@ two_repos() {
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5),$(ag w1:t6 idle s6)"
   for i in 1 2 3 4 5 6; do log_at "s$i" $((i * 60)); done
   # 8 rows: the title and a gap leave 6 for the heading and the rows.
-  run board 8 100 wait:epsilon gone:zeta key:j key:j key:j key:j cursor:epsilon \
-    'key:\e[<65;5;5M' cursor:zeta wait:zeta gone:dots click:zeta 'key:\e[<64;5;5M' cursor:epsilon key:q
+  # By name: alpha beta delta epsilon gamma fit, zeta is below the screen.
+  run board 8 100 wait:gamma gone:zeta key:j key:j key:j key:j cursor:gamma \
+    'key:\e[<65;5;5M' cursor:zeta wait:zeta gone:dots click:zeta 'key:\e[<64;5;5M' cursor:gamma key:q
   [ "${lines[0]}" = "status=0" ]
   [ "${lines[1]}" = "restored=1" ]
   [ "${lines[2]}" = "frame_rows=8" ]
