@@ -86,7 +86,7 @@ if ! command -v "$herdr" >/dev/null 2>&1; then
 fi
 
 IFS= read -r -d '' program <<'PY' || true
-import json, math, os, re, select, signal, subprocess, sys, termios, threading, time, tty, unicodedata
+import hashlib, json, math, os, re, select, signal, subprocess, sys, termios, threading, time, tty, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -133,6 +133,15 @@ DXP_DETAIL_WIDTH = 24
 DXP_PR_WIDTH = 24
 DAY = 86400
 CACHE_TTL = 600
+# A one-sentence summary of a session's last reply, written by a small model.
+# HERDR_ISSUES_AI=0 turns it off; HERDR_ISSUES_AI_CMD replaces the command
+# (it reads the reply on stdin and prints the sentence).
+AI_ON = os.environ.get("HERDR_ISSUES_AI", "1") != "0"
+AI_PROMPT = "標準入力は作業の報告。何をしたかが分かる日本語の1文（30字以内・句点なし）にまとめ、その文だけを出力せよ"
+AI_CMD = os.environ.get("HERDR_ISSUES_AI_CMD")
+AI_INPUT = 1500
+AI_WIDTH = 40
+AI = {"cache": None, "busy": set(), "lock": threading.Lock(), "sync": False}
 # A failed gh lookup is retried after this long, not on every redraw.
 RETRY_AFTER = 60
 
@@ -382,6 +391,79 @@ def scan_reply(path, size, find=reply_heading, mark=HEADING_MARK):
 
 
 replies = {}
+
+
+def full_reply(record):
+    # The whole text of a reply by the session's own Claude, or None.
+    text = "\n".join(reply_texts(record)).strip()
+    return text or None
+
+
+def ai_file():
+    return os.path.join(CACHE, "ai-summary.json")
+
+
+def ai_cache():
+    # {transcript path: [digest of the reply, sentence]}, read once per process.
+    if AI["cache"] is None:
+        try:
+            with open(ai_file(), encoding="utf-8") as f:
+                data = json.load(f)
+            AI["cache"] = {k: v for k, v in data.items()
+                           if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)} \
+                if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            AI["cache"] = {}
+    return AI["cache"]
+
+
+def ai_run(path, digest, text):
+    # Ask the model once for this reply; nothing is stored when it fails.
+    cmd = ["sh", "-c", AI_CMD] if AI_CMD else \
+        ["claude", "-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "",
+         "--tools", "", "--", AI_PROMPT]
+    try:
+        out = subprocess.run(cmd, input=text[-AI_INPUT:], capture_output=True, text=True,
+                             timeout=90, cwd=CACHE if os.path.isdir(CACHE) else HOME).stdout
+        line = next((clean(l).strip() for l in out.splitlines() if clean(l).strip()), "")
+        if line:
+            with AI["lock"]:
+                cache = ai_cache()
+                cache[path] = [digest, shorten(line.rstrip("。．"), AI_WIDTH)]
+                os.makedirs(CACHE, exist_ok=True)
+                tmp = ai_file() + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(cache, f, ensure_ascii=False)
+                os.replace(tmp, ai_file())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        AI["busy"].discard(path)
+
+
+def ai_line(path, refresh=True):
+    # The model's sentence for the transcript's last reply. A reply not summed up
+    # yet starts a summary in the background (at most two at once) and shows the
+    # previous sentence, if any, until it is done.
+    if not AI_ON:
+        return None
+    text = last_reply(path, full_reply, b'"text"')
+    if not text:
+        return None
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    with AI["lock"]:
+        hit = ai_cache().get(path)
+    if hit and hit[0] == digest:
+        return hit[1]
+    if refresh and path not in AI["busy"] and len(AI["busy"]) < 2:
+        AI["busy"].add(path)
+        if AI["sync"]:
+            ai_run(path, digest, text)
+            with AI["lock"]:
+                hit = ai_cache().get(path)
+        else:
+            threading.Thread(target=ai_run, args=(path, digest, text), daemon=True).start()
+    return hit[1] if hit else None
 
 
 def last_reply(path, find=reply_heading, mark=HEADING_MARK):
@@ -778,6 +860,10 @@ def build(t, me):
             r["ident"], fallback = r["label"] or "−", ""
         if mode == "none":
             r["summary"] = ""
+        elif mode == "last" and r["path"] and \
+                ai_line(r["path"], refresh=r.get("status") != "working"):
+            # A working session's reply still changes: no new summary until it stops.
+            r["summary"] = ai_line(r["path"], refresh=False)
         elif mode == "last" and conclusion:
             r["summary"] = one_phrase(conclusion) or fallback
         else:
@@ -1041,6 +1127,8 @@ def table(rows, t, band=None):
 
 
 def once():
+    # One shot: wait for each summary rather than leave it to a later redraw.
+    AI["sync"] = True
     t = now()
     try:
         rows, stale = build(t, self_tab())

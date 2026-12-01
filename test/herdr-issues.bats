@@ -66,6 +66,7 @@ EOF
   export HERDR_ISSUES_NOW="$NOW"
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
   export HERDR_ISSUES_GROUPS="$TEST_TMPDIR/groups"
+  export HERDR_ISSUES_AI=0
   export HERDR_ISSUES_LABELS="$TEST_TMPDIR/labels"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
@@ -1649,4 +1650,32 @@ PY
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$output" | grep -vE '^ |^$' | tr '\n' ' ')" = "基盤まわり app " ]
   ! printf '%s\n' "$output" | grep -qF '消したラベル'
+}
+
+@test "AI の要約が使えれば、最後の返答をその 1 文にし、同じ返答では二度呼ばない" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
+  log_at s1 60
+  export HERDR_ISSUES_AI=1
+  export HERDR_ISSUES_AI_CMD="cat > '$TEST_TMPDIR/ai-in'; echo call >> '$TEST_TMPDIR/ai-calls'; echo 'ログインの不具合を直した。'"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前|ログインの不具合を直した"
+  [ -s "$TEST_TMPDIR/ai-in" ]
+  run "$CMD" --once
+  cells | grep -qxF "|#12|1分前|ログインの不具合を直した"
+  [ "$(wc -l < "$TEST_TMPDIR/ai-calls")" -eq 1 ]
+}
+
+@test "AI の要約が失敗・空なら、見出しの結論に戻る" {
+  repo ra o/a
+  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
+  log_at s1 60
+  export HERDR_ISSUES_AI=1
+  export HERDR_ISSUES_AI_CMD="exit 1"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  cells | grep -qxF "|#12|1分前|bin/login を直した"
 }
