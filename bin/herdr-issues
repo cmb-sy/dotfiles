@@ -11,6 +11,12 @@
 #                         q or Ctrl-C quits
 #   herdr-issues --once   print the board once, lines cut at $COLUMNS
 #                         (160 when unset; the terminal width on a tty)
+#   herdr-issues --json   print every row once as a JSON array and exit, for
+#                         other tools: {"repo": "owner/name" or null,
+#                         "number": int or null, "tag": the tag's word without
+#                         【】, "summary": str, "age_seconds": int, or null for
+#                         a dxp row without a tab}; no colour, no cutting, and
+#                         rows --once folds into 放置 are listed too
 #   herdr-issues --jump   focus the board's workspace, first creating it or
 #                         restarting a stopped board; there is only ever one
 #
@@ -66,7 +72,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: herdr-issues [--once | --jump]" >&2
+  echo "usage: herdr-issues [--once | --json | --jump]" >&2
   exit 2
 }
 
@@ -74,6 +80,7 @@ mode=live
 while [ $# -gt 0 ]; do
   case "$1" in
     --once) mode=once ;;
+    --json) mode=json ;;
     --jump) mode=jump ;;
     *) usage ;;
   esac
@@ -837,6 +844,9 @@ def build(t, me):
             "status": busiest(a["status"] for a in staff),
             "number": number,
             "repo": repo,
+            # The repository for --json, known for a tab without an issue too.
+            "origin": repo or next((r for r in (repo_of(text(a.get("cwd"))) for a in crew) if r), None)
+            or mapped.get(names.get(wid) or ""),
             "dxp": dxp,
             "agents": staff,
         })
@@ -859,7 +869,7 @@ def build(t, me):
     home = next((r["ws"] for r in rows if r["dxp"]), None) \
         or next((w for w, repo in mapped.items() if repo == DXP_REPO), DXP_REPO.split("/")[1])
     rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
-              "ws": home, "status": "", "number": n, "repo": DXP_REPO, "dxp": True, "agents": [],
+              "ws": home, "status": "", "number": n, "repo": DXP_REPO, "origin": DXP_REPO, "dxp": True, "agents": [],
               "count": 0} for n in sorted(sync) if n not in have and n not in status["handed"]]
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
@@ -1210,6 +1220,23 @@ def table(rows, t, band=None):
                     pieces.append((r["summary"], "1"))
             lines.append((pieces, r["key"]))
     return lines
+
+
+def as_json():
+    # Every row, the ones --once folds into 放置 too, as one JSON array.
+    AI["sync"] = True
+    SHOW["all"] = True
+    t = now()
+    try:
+        rows, _ = build(t, self_tab())
+    except HerdrError as e:
+        print("herdr-issues: %s" % e, file=sys.stderr)
+        return 0
+    print(json.dumps([{"repo": r["origin"], "number": r["number"], "tag": r["tag"],
+                       "summary": r["summary"],
+                       "age_seconds": None if r["last"] is None else max(0, int(t - r["last"]))}
+                      for r in rows], ensure_ascii=False))
+    return 0
 
 
 def once():
@@ -1707,7 +1734,7 @@ def live():
             pass
 
 
-code = once() if sys.argv[1] == "once" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()
+code = once() if sys.argv[1] == "once" else as_json() if sys.argv[1] == "json" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()
 if RELOAD["now"]:
     os.environ["HERDR_ISSUES_ALL"] = "1" if SHOW["all"] else "0"
     os.execv(sys.argv[2], [sys.argv[2]])

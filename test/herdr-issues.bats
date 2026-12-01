@@ -1336,7 +1336,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "args=$args"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --jump]"
+    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump]"
   done
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
@@ -1740,4 +1740,52 @@ PY
   state "$(ws w1 app)" "$(tab w1:t1 new-name),$(tab w1:t2 other)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
   run "$CMD" --once
   printf '%s\n' "$output" | grep -A1 -xF '基盤まわり' | grep -qF 'new-name'
+}
+
+# jq_rows: the --json output as "repo|number|tag|summary|age_seconds" lines, in output order.
+jq_rows() {
+  printf '%s' "$output" | python3 -I -c '
+import json, sys
+for r in json.load(sys.stdin):
+    assert set(r) == {"repo", "number", "tag", "summary", "age_seconds"}, r
+    assert isinstance(r["summary"], str) and isinstance(r["age_seconds"], int), r
+    print("%s|%s|%s|%s|%s" % (r["repo"] or "null", json.dumps(r["number"]), r["tag"], r["summary"], r["age_seconds"]))'
+}
+
+@test "--json はタブごとに repo・番号・札の語・要約・経過秒を JSON の配列で 1 回出す" {
+  repo ra o/a
+  repo rb o/b
+  state "$(ws w1 app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整'),$(tab w1:t3 alpha)" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 working s2 "$TEST_TMPDIR/ra"),$(ag w1:t3 idle s3 "$TEST_TMPDIR/rb")"
+  reply s1 '## 【相手待ち】 レビューを待っている'
+  log_at s1 60
+  log_at s2 120
+  # Two days old: --once folds it into 放置, --json still lists it.
+  log_at s3 $((2 * DAY))
+  run "$CMD" --json
+  [ "$status" -eq 0 ]
+  # No colour and no table: the whole output is one JSON value.
+  [[ "$output" != *$'\e'* ]]
+  run -0 jq_rows
+  printf '%s\n' "$output" | grep -qxF "o/a|12|相手待ち|レビューを待っている|60"
+  printf '%s\n' "$output" | grep -qxF "o/a|13|作業中|画面調整 — o/a の題 13|120"
+  printf '%s\n' "$output" | grep -qxF "o/b|null|指示待ち||$((2 * DAY))"
+  [ "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" -eq 3 ]
+}
+
+@test "--json の札は【】を外した語で、未送信の文字があればあなた待ちにする" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 30
+  screen w1:ps1 "$(box 'まだ送っていない')"
+  run "$CMD" --json
+  [ "$status" -eq 0 ]
+  run -0 jq_rows
+  [ "$output" = "null|null|あなた待ち||30" ]
+}
+
+@test "--json はタブが無ければ空の配列を出す" {
+  state "$(ws w1 app)" "" ""
+  run "$CMD" --json
+  [ "$status" -eq 0 ]
+  [ "$output" = "[]" ]
 }
