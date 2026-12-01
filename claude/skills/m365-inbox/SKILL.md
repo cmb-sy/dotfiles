@@ -29,8 +29,9 @@ Teams の自分宛ての投稿から issue にするものを選び、github-iss
 ### 3. 除く
 
 1. 送り手が自分の投稿を除く
-2. 同じ id は 1 件にまとめる
-3. 残った id を JSON 配列にして `python3 ~/.claude/skills/m365-inbox/seen.py filter` の stdin に渡し、出てきた id だけを残す
+2. 送り手の mail のドメインが自分と違う投稿（会議の Facilitator などのボット）を除く
+3. 同じ id は 1 件にまとめる
+4. 残った id を JSON 配列にして `python3 ~/.claude/skills/m365-inbox/seen.py filter` の stdin に渡し、出てきた id だけを残す
 
 残りが 0 件なら「新しい候補なし」と伝えて終える。このとき `seen.py add` は呼ばない。
 
@@ -44,7 +45,7 @@ Teams の自分宛ての投稿から issue にするものを選び、github-iss
 
 - 時刻は日本時間
 - 送り手の名前は出さない。要約の中の人名は `***` に伏せる
-- 1 対 1 のチャットで名前しか無いときは `［個別チャット］` と書く
+- 検索結果にチャット名は無い。`chatId` を `mcp__claude_ai_Microsoft_365__teams_list_chats` の一覧（`topic`）と突き合わせて名前にする。見つからない・`topic` が空のときは、会議のチャットは `［会議チャット］`、それ以外は `［個別チャット］` と書く
 
 一覧を出したら、一覧に出した全件の id を `python3 ~/.claude/skills/m365-inbox/seen.py add` の stdin に渡して記録する。選ばれなかったものも次回は出さない。
 
