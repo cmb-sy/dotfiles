@@ -1249,7 +1249,7 @@ def draw(data, size, chosen, armed=False, notice=None):
     # it stays on its tab, or on its index when that tab is gone. Returns
     # {screen row: tab id}, the tabs of the rows drawn in order, and the cursor.
     t, rows, stale, error = data
-    note = "  %s 更新  ↑↓ で選ぶ・Enter で移動・クリックでも移動・dd でタブを閉じる・g で🟢を付け外し・l でラベルを付ける・L でラベルの編集・a で今日だけ／全部・q で終了" \
+    note = "  %s 更新  ↑↓ 選ぶ  Enter 移動  dd 閉じる  g 🟢  l ラベル  L ラベル編集  a 今日／全部  q 終了" \
         % time.strftime("%H:%M:%S", time.localtime(t))
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]

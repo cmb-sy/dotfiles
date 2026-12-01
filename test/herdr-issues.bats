@@ -1379,7 +1379,7 @@ two_repos() {
 
 @test "↑↓ と j/k でカーソルを動かし、見出しや空行は飛ばし、端からは反対の端へ回る" {
   two_repos
-  run board 24 100 "wait:↑↓ で選ぶ・Enter で移動" cursor:alpha \
+  run board 24 100 "wait:↑↓ 選ぶ  Enter 移動" cursor:alpha \
     key:j cursor:beta 'key:\e[B' cursor:gamma key:j cursor:alpha \
     key:k cursor:gamma 'key:\e[A' cursor:beta key:k cursor:alpha key:q
   [ "${lines[0]}" = "status=0" ]
