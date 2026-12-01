@@ -755,6 +755,25 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|delta|【指示待ち】|4分前"
 }
 
+@test "idle のペインの最後の返答の見出しが【相手待ち】なら【相手待ち】にする" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 working s2),$(ag w1:t3 idle s3)"
+  reply s1 '## 【相手待ち】 レビューを待っている'
+  # A working Claude is busier than any heading.
+  reply s2 '## 【相手待ち】 レビューを待っている'
+  # A newer heading settles the wait before it.
+  reply s3 '## 【相手待ち】 レビューを待っている'
+  reply s3 '## 【完了】 マージした'
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q "^|alpha|【相手待ち】|1分前"
+  states | grep -q "^|beta|【作業中】|2分前"
+  states | grep -q "^|gamma|【指示待ち】|3分前"
+}
+
 @test "Resily/dxp のタブは今日動いていなくても出し、ほかの節は今日の行だけのまま" {
   dxp_repo
   state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2214),$(tab w1:t2 'dxp の調べもの'),$(tab w2:t1 alpha),$(tab w2:t2 beta)" \

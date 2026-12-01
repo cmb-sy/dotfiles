@@ -28,7 +28,8 @@
 # while an idle pane's Claude input box holds text not yet sent (not the faint
 # suggestion Claude Code puts in an empty box), 【あなた待ち】許可待ち while one
 # is blocked, 【あなた待ち】判断の依頼 while an idle one's last reply heading asks
-# for a decision ("## 【要判断】" or "## ⚠️"), else for an issue of Resily/dxp
+# for a decision ("## 【要判断】" or "## ⚠️"), 【相手待ち】 while an idle
+# one's last reply heading is "## 【相手待ち】", else for an issue of Resily/dxp
 # the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when no Claude on
 # the issue works, and its 優先待ち holds over unsent text and a decision
 # asked for, giving way only to a working or blocked Claude), else 【指示待ち】.
@@ -155,6 +156,8 @@ REPLY_SCAN = 2 << 20
 REPLY_HEAD = re.compile(r"^##[ \t]*(【[^】\n]+】|\S)", re.M)
 # Reply tags that ask the user to decide.
 ASK_TAGS = ("要判断", chr(0x26A0))
+# A reply heading that hands the move to someone else: "## 【相手待ち】 …".
+WAIT_TAG = "相手待ち"
 # A long tab label gives way so the other columns stay put.
 ISSUE_WIDTH = 24
 # Repository headings on a screen: bold bright white on one dark blue band.
@@ -930,6 +933,10 @@ def decide(r, inputs, sync):
     asking = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) in ASK_TAGS]
     if asking:
         return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
+    # Claude said the next move is someone else's (a review, a reply, a merge).
+    others = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) == WAIT_TAG]
+    if others:
+        return "相手待ち", "", newest_agent(others)["pane"]
     if entry:
         tag, detail = entry
         # In progress for the sync, yet no Claude on it works: the user's move.
