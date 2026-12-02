@@ -37,8 +37,7 @@
 # for a decision ("## 【要判断】" or "## ⚠️"), 【相手待ち】 while an idle
 # one's last reply heading is "## 【相手待ち】", else for an issue of Resily/dxp
 # the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when no Claude on
-# the issue works, and its 優先待ち holds over unsent text and a decision
-# asked for, giving way only to a working or blocked Claude), else 【指示待ち】.
+# the issue works; a label it does not know is ignored), else 【指示待ち】.
 # Every redraw looks at the sync's file and reads it again once it changed,
 # so each sync shows without restarting the board. Every
 # issue in that file is a row of the dxp section, a tab on it or not, but one
@@ -49,7 +48,7 @@
 # words only when the file has no title); the heading says how old the file is.
 # Rows and repositories go newest first, except that a repository holding
 # Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
-# 優先待ち, 未着手, 指示待ち, 済み), newest first within a tag;
+# 未着手, 指示待ち, 済み), newest first within a tag;
 # rows the user marked 🟢 and the rows of Resily/dxp always show, and the
 # rest show only if they moved today; the others collapse into one count.
 # Tabs without a Claude agent and the board's own tab are left out.
@@ -127,13 +126,13 @@ MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
 STATUS_FILE = os.environ.get("HERDR_ISSUES_STATUS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "dxp-status.json")
 DXP_REPO = "Resily/dxp"
-SYNC_TAGS = ("あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "済み")
+SYNC_TAGS = ("あなた待ち", "作業中", "相手待ち", "未着手", "済み")
 # What dxp-sync strips from an issue title for its plain title: leading
 # "[試験]", "【DXP】", "#13957" marks, and a trailing "_a_12" test number.
 TITLE_HEAD = re.compile(r"\s*(?:\[[^\]]*\]|【[^】]*】|#\d+(?=\s|\[|【|$))\s*")
 TITLE_TAIL = re.compile(r"\s*_[A-Za-z]_\d+(?:_\d+)*\s*$")
 # How a dxp section orders its rows by tag: the user's move first, done last.
-URGENCY = ["あなた待ち", "作業中", "相手待ち", "優先待ち", "未着手", "指示待ち", "済み"]
+URGENCY = ["あなた待ち", "作業中", "相手待ち", "未着手", "指示待ち", "済み"]
 # A state file older than this says how many hours old it is.
 STALE_AFTER = 3600
 # A dxp row's fixed columns after its time: what to do, then the PR.
@@ -178,7 +177,7 @@ STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
 # The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
 # The repository beside a row under a label.
 REPO_STYLE = "36"
-TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "相手待ち": "33", "優先待ち": "36",
+TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "相手待ち": "33",
              "未着手": "90", "済み": "90", "指示待ち": "90"}
 # Unsent text shown in 【あなた待ち】「…」 is cut at this many columns.
 INPUT_WIDTH = 30
@@ -928,12 +927,6 @@ def decide(r, inputs, sync):
         return "作業中", "", newest_agent(working)["pane"]
     entry = sync.get(r["number"]) if r["repo"] == DXP_REPO else None
     blocked = [a for a in agents if a["status"] == "blocked"]
-    if entry and entry[0] == "優先待ち":
-        # Held back by the priorities, it is not the user's move even if its
-        # Claude asks; only a permission prompt is.
-        if blocked:
-            return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
-        return entry[0], entry[1], r["pane"]
     waiting = [a for a in agents if inputs.get(a["pane"])]
     if waiting:
         a = newest_agent(waiting)

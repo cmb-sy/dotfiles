@@ -185,7 +185,7 @@ print(json.dumps(line, ensure_ascii=False))' "$2" "$(iso $((NOW - DAY)))" "${3:-
 # The agent state and the tag (【作業中】…) are left out; their own tests read them with states.
 cells() {
   printf '%s\n' "$output" | sed -E 's/  +/|/g' \
-    | sed -E 's/\|【(作業中|あなた待ち|相手待ち|優先待ち|未着手|済み|指示待ち)】[^|]*//'
+    | sed -E 's/\|【(作業中|あなた待ち|相手待ち|未着手|済み|指示待ち)】[^|]*//'
 }
 states() { printf '%s\n' "$output" | sed -E 's/  +/|/g'; }
 
@@ -582,7 +582,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 @test "Resily/dxp の行は状態ファイルの札と中身を出し、札ごとに色を分ける" {
   dxp_repo
   dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR #2543 のレビュー"},
-    "2215": {"label": "優先待ち", "detail": "#2214 が先", "priority": 2}, "2216": {"label": "未着手"},
+    "2215": {"label": "未着手", "detail": "#2214 が先"}, "2216": {"label": "未着手"},
     "2217": {"label": "済み", "detail": ""}, "2218": {"label": "作業中", "detail": "画面の文言を直す"}'
   state "$(ws w1 dxp)" "$(tab w1:t1 2214),$(tab w1:t2 2215),$(tab w1:t3 2216),$(tab w1:t4 2217),$(tab w1:t5 2218)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4),$(ag w1:t5 idle s5)"
@@ -590,7 +590,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   states | grep -qxF "|#2214|【相手待ち】|1分前|PR #2543 のレビュー|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|【優先待ち】|2分前|#2214 が先|Resily/dxp の題 2215"
+  states | grep -qxF "|#2215|【未着手】|2分前|#2214 が先|Resily/dxp の題 2215"
   states | grep -qxF "|#2216|【未着手】|3分前|Resily/dxp の題 2216"
   states | grep -qxF "|#2217|【済み】|4分前|Resily/dxp の題 2217"
   # 作業中 for the sync with its Claude idle is the user's move.
@@ -599,8 +599,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】'
   printf '%s' "$output" | grep -qF $'\e[33mPR #2543 のレビュー\e[0m'
-  printf '%s' "$output" | grep -qF $'\e[36m【優先待ち】'
-  printf '%s' "$output" | grep -qF $'\e[36m#2214 が先\e[0m'
+  printf '%s' "$output" | grep -qF $'\e[90m#2214 が先\e[0m'
   printf '%s' "$output" | grep -qF $'\e[90m【未着手】'
   printf '%s' "$output" | grep -qF $'\e[90m【済み】'
   printf '%s' "$output" | grep -qF $'\e[1;31m【あなた待ち】'
@@ -701,9 +700,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
 }
 
-@test "dxp の節は あなた待ち・作業中・相手待ち・優先待ち・未着手・指示待ち・済み の順に並べ、同じ札の中と節の位置は今までどおり" {
+@test "dxp の節は あなた待ち・作業中・相手待ち・未着手・指示待ち・済み の順に並べ、同じ札の中と節の位置は今までどおり" {
   dxp_repo
-  dxp_status "$NOW" '"2201": {"label": "済み"}, "2202": {"label": "未着手"}, "2203": {"label": "優先待ち"},
+  dxp_status "$NOW" '"2201": {"label": "済み"}, "2202": {"label": "未着手"}, "2203": {"label": "相手待ち"},
     "2204": {"label": "相手待ち"}, "2205": {"label": "未着手"}'
   state "$(ws w1 dxp),$(ws w2 lib)" \
     "$(tab w1:t1 2201),$(tab w1:t2 2202),$(tab w1:t3 2203),$(tab w1:t4 2204),$(tab w1:t5 2205),$(tab w1:t6 2206),$(tab w1:t7 2207),$(tab w1:t8 2208),$(tab w2:t1 gamma)" \
@@ -714,7 +713,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s9 150
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(order '#22[0-9]+')" = "#2208 #2207 #2204 #2203 #2202 #2205 #2206 #2201 " ]
+  [ "$(order '#22[0-9]+')" = "#2208 #2207 #2203 #2204 #2202 #2205 #2206 #2201 " ]
   # The section keeps its place by its newest row (2201), ahead of lib.
   [ "$(heads | tr '\n' ' ')" = "dxp lib " ]
 }
@@ -809,7 +808,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 @test "状態ファイルにありタブの無い課題も dxp の節に出し、題を短くして札の順にタブの行と並べる" {
   dxp_repo
   dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー", "title": "ログインの不具合"},
-    "2501": {"label": "優先待ち", "detail": "#2214 が先", "title": "[ワンプラ総合試験][FE] 通知の文面を直す_a_12"},
+    "2501": {"label": "相手待ち", "detail": "#2214 が先", "title": "[ワンプラ総合試験][FE] 通知の文面を直す_a_12"},
     "2544": {"label": "未着手", "title": "#14178 【DXP】古い API を消す"}, "2545": {"label": "未着手"},
     "2497": {"label": "済み", "title": "帳票の文字化け"},
     "2541": {"label": "あなた待ち", "detail": "判断の依頼", "title": "【DXP】 並び順の確認"}'
@@ -820,7 +819,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(rows | sed -E 's/  +/|/g')" = "$(printf '%s\n' \
     '|#2541|【あなた待ち】|−|判断の依頼|並び順の確認' \
     '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' \
-    '|#2501|【優先待ち】|−|#2214 が先|通知の文面を直す' \
+    '|#2501|【相手待ち】|−|#2214 が先|通知の文面を直す' \
     '|#2544|【未着手】|−|古い API を消す' \
     '|#2545|【未着手】|−|Resily/dxp の題 2545' \
     '|#2497|【済み】|−|帳票の文字化け')" ]
@@ -830,7 +829,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 
 @test "タブの無い課題の行はカーソルが止まるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
   dxp_repo
-  dxp_status "$NOW" '"2214": {"label": "相手待ち"}, "2501": {"label": "優先待ち", "title": "通知の文面を直す"}'
+  dxp_status "$NOW" '"2214": {"label": "相手待ち"}, "2501": {"label": "未着手", "title": "通知の文面を直す"}'
   state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
   log_at s1 60
   # g runs herdr-mark, which calls the herdr on PATH: a fake one notes any call.
@@ -847,28 +846,29 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(printf '%s\n' "$output" | grep -cF 'もう一度 d')" -eq 0 ]
 }
 
-@test "状態ファイルが優先待ちなら、未送信の入力や判断を求める見出しがあっても【優先待ち】のままにし、blocked と working だけはそちらを出す" {
+@test "状態ファイルに知らない札（古い優先待ちなど）があっても落ちず、その課題は状態ファイルに無いものとして扱う" {
+  # A label outside SYNC_TAGS is skipped: a tab on it falls back to 【指示待ち】
+  # or what its Claude shows, and without a tab it has no row.
   dxp_repo
-  dxp_status "$NOW" '"2541": {"label": "優先待ち", "detail": "#2214 が先"}, "2542": {"label": "優先待ち", "detail": "#2214 が先"},
-    "2543": {"label": "優先待ち", "detail": "#2214 が先"}, "2544": {"label": "優先待ち", "detail": "#2214 が先"}'
-  state "$(ws w1 dxp)" "$(tab w1:t1 2541),$(tab w1:t2 2542),$(tab w1:t3 2543),$(tab w1:t4 2544)" \
-    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 blocked s3),$(ag w1:t4 working s4)"
-  reply s1 "## $(warning) [2541] 方針を決めてほしい"
+  dxp_status "$NOW" '"2541": {"label": "優先待ち", "detail": "#2214 が先"}, "2542": {"label": "優先待ち"},
+    "2543": {"label": "優先待ち"}, "2214": {"label": "相手待ち"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2541),$(tab w1:t2 2542),$(tab w1:t4 2214)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t4 idle s4)"
   screen w1:ps2 "$(box '続きをお願い')"
-  for i in 1 2 3 4; do log_at "s$i" $((i * 60)); done
+  for i in 1 2 4; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2541|【優先待ち】|1分前|#2214 が先|Resily/dxp の題 2541"
-  states | grep -qxF "|#2542|【優先待ち】|2分前|#2214 が先|Resily/dxp の題 2542"
-  states | grep -qxF "|#2543|【あなた待ち】|3分前|許可待ち|Resily/dxp の題 2543"
-  states | grep -qxF "|#2544|【作業中】|4分前|Resily/dxp の題 2544"
+  states | grep -qxF "|#2541|【指示待ち】|1分前|Resily/dxp の題 2541"
+  states | grep -q "^|#2542|【あなた待ち】|2分前|「続きをお願い」|"
+  ! printf '%s' "$output" | grep -qF '#2543'
+  ! printf '%s' "$output" | grep -qF '優先待ち'
 }
 
 @test "dxp の行は番号・札・時刻・中身・PR・題の固定の列にし、題は状態ファイルの題を短くして残りの幅に出す" {
   dxp_repo
   dxp_status "$NOW" '"2413": {"label": "相手待ち", "detail": "PR #2543 のレビュー", "pr": "PR #2543【レビュー待ち】",
       "title": "[ワンプラ総合試験][FE/BE] 利用停止した利用者のログイン後に 403 になる_a_3"},
-    "2501": {"label": "優先待ち", "detail": "とても長い中身がここに入っていて二十四桁を超える", "pr": "PR なし",
+    "2501": {"label": "未着手", "detail": "とても長い中身がここに入っていて二十四桁を超える", "pr": "PR なし",
       "title": "#13881 【DXP】人事グループ権限の解除モーダル"}'
   state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2413),$(tab w2:t1 alpha)" "$(ag w1:t1 idle s1),$(ag w2:t1 idle s2)"
   reply s1 '## 【完了】 [x] Claude の返答の結論'
@@ -878,7 +878,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' dxp \
     "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用者のログイン後に 403 になる' '')" \
-    "$(printf '  #2501  【優先待ち】  −%6sとても長い中身がここに…%29s人事グループ権限の解除モーダル' '' '')" \
+    "$(printf '  #2501  【未着手】    −%6sとても長い中身がここに…%29s人事グループ権限の解除モーダル' '' '')" \
     '' app '  alpha  【指示待ち】  2分前')" ]
   # The title fills what the screen leaves and is cut there.
   run env COLUMNS=100 "$CMD" --once
@@ -892,7 +892,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   dxp_repo
   repo ra o/a
   printf '{"written_at": %s, "handed_over": [2413, "2501", "x", true, 0],
-    "issues": {"2214": {"label": "相手待ち"}, "2501": {"label": "優先待ち"}, "2544": {"label": "未着手"}}}' "$NOW" \
+    "issues": {"2214": {"label": "相手待ち"}, "2501": {"label": "未着手"}, "2544": {"label": "未着手"}}}' "$NOW" \
     > "$HERDR_ISSUES_STATUS_FILE"
   state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2214),$(tab w1:t2 2413),$(tab w1:t3 2600),$(tab w2:t1 '#2413 別の課題')" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w2:t1 idle s4 "$TEST_TMPDIR/ra")"
