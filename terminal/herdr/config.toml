@@ -7,8 +7,8 @@ previous_tab = "shift+f11"      # Cmd+Shift+[
 next_tab = "shift+f12"          # Cmd+Shift+]
 new_tab = "ctrl+f10"            # Cmd+Opt+T
 close_workspace = "shift+f10"   # Cmd+Opt+W
-previous_workspace = "ctrl+f11" # Cmd+Opt+Up
-next_workspace = "ctrl+f12"     # Cmd+Opt+Down
+previous_workspace = "ctrl+f11" # Cmd+Opt+Shift+Up / fn+Cmd+Up
+next_workspace = "ctrl+f12"     # Cmd+Opt+Shift+Down / fn+Cmd+Down
 toggle_sidebar = "ctrl+shift+f9" # Cmd+Ctrl+Left
 
 # lazygit in a throwaway pane: opens on Cmd+Ctrl+G, closes when lazygit exits.

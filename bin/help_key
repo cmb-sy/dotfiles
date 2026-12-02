@@ -27,6 +27,9 @@ show_ghostty() {
   kv "Cmd+Shift+\\"       "Split down (horizontal)"
   kv "Cmd+Shift+Arrow"    "Move between splits"
 
+  group "Scroll"
+  kv "Cmd+Opt+Up / Down"  "Scroll the pane a page (Claude chat)"
+
   group "Tools"
   kv "Cmd+F"              "Search scrollback"
   kv "Cmd+Shift+F"        "Fuzzy cd (zsh fzf, whole scope)"
@@ -54,7 +57,7 @@ show_herdr() {
   kv "Cmd+Opt+T"          "New tab"
 
   group "Workspaces"
-  kv "Cmd+Opt+Up / Down"  "Previous / Next workspace"
+  kv "Cmd+Opt+Shift+Up / Down" "Previous / Next workspace"
   kv "fn+Cmd+Up / Down"   "Previous / Next workspace (Karabiner remap)"
   kv "Cmd+Opt+W"          "Close workspace"
   kv "Cmd+Opt+M"          "Mark this session: pick, type a new marker, Ctrl-D to drop one"
