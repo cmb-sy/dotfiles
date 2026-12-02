@@ -1789,3 +1789,17 @@ for r in json.load(sys.stdin):
   [ "$status" -eq 0 ]
   [ "$output" = "[]" ]
 }
+
+@test "リポジトリの分からないタブでも、状態ファイルにある番号なら dxp の行にまとめる" {
+  dxp_repo
+  dxp_status "$NOW" '"2418": {"label": "作業中", "title": "実装"}'
+  state "$(ws w1 dxp),$(ws w9 ctl)" "$(tab w9:t1 '2418 🔥'),$(tab w9:t2 2999)" "$(ag w9:t1 idle s1),$(ag w9:t2 idle s2)"
+  log_at s1 60; log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '#2418')" -eq 1 ]
+  ! printf '%s\n' "$output" | grep -q 'タブがありません'
+  states | grep -q '^|#2418|【あなた待ち】|1分前|'
+  # A number the file does not list stays outside dxp.
+  ! states | grep -q '^|#2999|.*Resily/dxp'
+}

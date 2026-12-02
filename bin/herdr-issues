@@ -860,6 +860,11 @@ def build(t, me):
                          agents=[a for e in group for a in e["agents"]]))
     status = dxp_status(t)
     sync, titled = status["issues"], status["titles"]
+    # A tab whose repository is unknown (its Claude runs outside a checkout,
+    # e.g. ~/develop/dxp) is on the dxp issue the sync's file lists.
+    for r in rows:
+        if r["number"] and not r["repo"] and r["number"] in sync:
+            r.update(repo=DXP_REPO, origin=DXP_REPO, dxp=True)
     # Every issue in the sync's file is a row, with a tab on it or without,
     # in the section of the dxp tabs.
     # An issue handed over to someone else leaves the dxp section, tab or not.
