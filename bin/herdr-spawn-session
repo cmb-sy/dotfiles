@@ -1,6 +1,8 @@
 #!/bin/bash
-# Open a new tab in the current herdr workspace and start a work-account
-# Claude session (clwa) that reads a handoff file.
+# Open a new tab and start a work-account Claude session (clwa) that reads a
+# handoff file. The tab goes into the workspace whose panes already work in
+# the same repository as <cwd> (the one with the most such panes); with none,
+# into the current workspace.
 #
 #   herdr-spawn-session <handoff.md> <tab label> [cwd]
 #
@@ -18,7 +20,39 @@ herdr="${HERDR_BIN:-herdr}"
 [ -d "$cwd" ] || { echo "herdr-spawn-session: no such dir: $cwd" >&2; exit 1; }
 case "$handoff" in /*) ;; *) handoff="$PWD/$handoff" ;; esac
 
-out="$("$herdr" tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$cwd" --label "${label:0:20}" --focus)"
+# The workspace that already holds this repository's sessions, so the new tab
+# sits beside them instead of beside whichever tab asked for it.
+workspace="$("$herdr" pane list | python3 -I -c '
+import collections, json, subprocess, sys
+def repo(d):
+    for args in (["remote", "get-url", "origin"], ["rev-parse", "--path-format=absolute", "--git-common-dir"]):
+        try:
+            p = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout.strip()
+    return None
+target, here = repo(sys.argv[1]), sys.argv[2]
+try:
+    panes = json.load(sys.stdin)["result"]["panes"]
+except (ValueError, KeyError, TypeError):
+    panes = []
+seen, count = {}, collections.Counter()
+for p in panes:
+    d, w = p.get("cwd"), p.get("workspace_id")
+    if not target or not d or not w:
+        continue
+    if d not in seen:
+        seen[d] = repo(d)
+    if seen[d] == target:
+        count[w] += 1
+best = max(count.values(), default=0)
+print(here if best == 0 or count[here] == best else min(w for w in count if count[w] == best))
+' "$cwd" "$HERDR_WORKSPACE_ID")" || workspace="$HERDR_WORKSPACE_ID"
+[ -n "$workspace" ] || workspace="$HERDR_WORKSPACE_ID"
+
+out="$("$herdr" tab create --workspace "$workspace" --cwd "$cwd" --label "${label:0:20}" --focus)"
 pane="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["root_pane"]["pane_id"])' <<<"$out")"
 
 prompt="次の引き継ぎ文書を読み、書かれた依頼を始めて: $handoff"
