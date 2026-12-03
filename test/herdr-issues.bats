@@ -1803,3 +1803,18 @@ for r in json.load(sys.stdin):
   # A number the file does not list stays outside dxp.
   ! states | grep -q '^|#2999|.*Resily/dxp'
 }
+
+@test "状態ファイルが相手待ちなら、判断を求める見出しや未送信の入力があっても【相手待ち】にし、blocked だけは許可待ちにする" {
+  dxp_repo
+  dxp_status "$NOW" '"2418": {"label": "相手待ち", "detail": "PR #2551 のレビュー"}, "2419": {"label": "相手待ち"}, "2420": {"label": "相手待ち"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2418),$(tab w1:t2 2419),$(tab w1:t3 2420)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 blocked s3)"
+  for i in 1 2 3; do log_at "s$i" $((i * 60)); done
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"## 【要判断】\\nどうしますか"}]},"timestamp":"%s"}\n' "$(iso $((NOW - 60)))" >> "$(tx s1)"
+  screen w1:ps2 "$(box "打ちかけ")"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q '^|#2418|【相手待ち】|.*PR #2551 のレビュー'
+  states | grep -q '^|#2419|【相手待ち】|'
+  states | grep -q '^|#2420|【あなた待ち】|.*許可待ち'
+}

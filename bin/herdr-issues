@@ -37,7 +37,9 @@
 # for a decision ("## 【要判断】" or "## ⚠️"), 【相手待ち】 while an idle
 # one's last reply heading is "## 【相手待ち】", else for an issue of Resily/dxp
 # the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when no Claude on
-# the issue works; a label it does not know is ignored), else 【指示待ち】.
+# the issue works, and its 相手待ち holds over unsent text and a decision asked,
+# giving way only to a working or blocked Claude; a label it does not know is
+# ignored), else 【指示待ち】.
 # Every redraw looks at the sync's file and reads it again once it changed,
 # so each sync shows without restarting the board. Every
 # issue in that file is a row of the dxp section, a tab on it or not, but one
@@ -932,6 +934,13 @@ def decide(r, inputs, sync):
         return "作業中", "", newest_agent(working)["pane"]
     entry = sync.get(r["number"]) if r["repo"] == DXP_REPO else None
     blocked = [a for a in agents if a["status"] == "blocked"]
+    if entry and entry[0] == "相手待ち":
+        # GitHub says the move is someone else's (a review requested, a reply
+        # awaited); a decision its Claude asked or unsent text does not change
+        # that. Only a permission prompt is the user's move.
+        if blocked:
+            return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
+        return entry[0], entry[1], r["pane"]
     waiting = [a for a in agents if inputs.get(a["pane"])]
     if waiting:
         a = newest_agent(waiting)
