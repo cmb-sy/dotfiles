@@ -10,7 +10,22 @@ import re
 import sys
 
 
+def _is_user_prompt(e):
+    """ユーザーが打った発言か (tool_result だけの user 行は除く)。"""
+    if e.get("type") != "user":
+        return False
+    content = (e.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    return any(isinstance(c, dict) and c.get("type") == "text" for c in (content or []))
+
+
 def last_assistant_text(path):
+    """このターン (最後のユーザーの発言より後) の最後のアシスタントの本文を返す。
+
+    Stop の時点で今のターンの応答がまだ書かれていないと、前のターンの応答を読んで
+    誤って止めることがあった。前のターンの応答は見ない。無ければ空を返す。
+    """
     text = ""
     try:
         with open(path, encoding="utf-8") as f:
@@ -18,6 +33,9 @@ def last_assistant_text(path):
                 try:
                     e = json.loads(line)
                 except Exception:
+                    continue
+                if _is_user_prompt(e):
+                    text = ""
                     continue
                 if e.get("type") != "assistant":
                     continue
@@ -65,7 +83,8 @@ def main():
     # stop_hook_active でも確かめる (block の後に続いた応答が英語のまま通った)。
     # 無限に止めないよう、同じセッションで続けて止めるのは MAX_CONSECUTIVE_BLOCKS 回まで
     counter = _counter_path(data.get("session_id"))
-    text = last_assistant_text(data.get("transcript_path") or "")
+    # 入力に今のターンの最後の応答があればそれを使う (ファイルへの書き込みの遅れを避ける)
+    text = data.get("last_assistant_message") or last_assistant_text(data.get("transcript_path") or "")
     if not (text and is_english(text)):
         try:
             open(counter, "w").write("0")
