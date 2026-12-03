@@ -161,7 +161,7 @@ HEADING_MARK = "【".encode()
 REPLY_SCAN = 2 << 20
 # Any reply heading, for its tag: "## 【要判断】 …" gives 要判断, the emoji form
 # "## ⚠️ [作業名] …" gives its symbol; a plain "## 見出し" gives none.
-REPLY_HEAD = re.compile(r"^##[ \t]*(【[^】\n]+】|\S)", re.M)
+REPLY_HEAD = re.compile(r"^(?:##[ \t]*(【[^】\n]+】|\S)|`(【[^】\n]+】)`[ \t]*$)", re.M)
 # Reply tags that ask the user to decide.
 ASK_TAGS = ("要判断", chr(0x26A0))
 # A reply heading that hands the move to someone else: "## 【相手待ち】 …".
@@ -374,7 +374,7 @@ def reply_tag(record):
     # The tag of the first heading in a reply by the session's own Claude, or None.
     for text in reply_texts(record):
         for m in REPLY_HEAD.finditer(text):
-            head = m.group(1)
+            head = m.group(1) or m.group(2)
             if head.startswith("【"):
                 return head[1:-1]
             if unicodedata.category(head) == "So":
@@ -392,7 +392,7 @@ def scan_reply(path, size, find=reply_heading, mark=HEADING_MARK):
         return None
     for line in reversed(lines[1:] if start else lines):
         # Most lines are tool traffic: skip them unparsed.
-        if b'"assistant"' not in line or mark not in line:
+        if b'"assistant"' not in line or not any(m in line for m in (mark if isinstance(mark, tuple) else (mark,))):
             continue
         try:
             found = find(json.loads(line))
@@ -496,7 +496,7 @@ def last_reply(path, find=reply_heading, mark=HEADING_MARK):
 
 def last_tag(path):
     # The tag of the newest reply heading in a transcript, or None.
-    return last_reply(path, reply_tag, b"## ") if path else None
+    return last_reply(path, reply_tag, (b"## ", "`【".encode())) if path else None
 
 
 def summary_modes():
@@ -928,14 +928,14 @@ def build(t, me):
         if r["tab"] is None:
             # A row without a tab has no conversation: its issue's title is all it has.
             r["summary"] = titled.get(r["number"]) or fallback
-        r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync)
+        r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync, status.get("written"))
         if r["dxp"]:
             r.update(title=titled.get(r["number"]), pr=status["prs"].get(r["number"], ""),
                      note=status["note"])
     return fresh, len(rows) - len(fresh)
 
 
-def decide(r, inputs, sync):
+def decide(r, inputs, sync, written=None):
     # (tag, detail, pane): whose move the row is, and the pane that says so,
     # which Enter goes to; when no pane decides, the lead tab's newest.
     agents = r["agents"]
@@ -944,10 +944,14 @@ def decide(r, inputs, sync):
         return "作業中", "", newest_agent(working)["pane"]
     entry = sync.get(r["number"]) if r["repo"] == DXP_REPO else None
     blocked = [a for a in agents if a["status"] == "blocked"]
-    if entry and entry[0] == "相手待ち":
+    # A Claude that asked or got unsent text after the sync wrote its file
+    # has something newer than GitHub's state: the user's move.
+    fresh = [a for a in agents if a["last"] is not None and written is not None and a["last"] > written
+             and (inputs.get(a["pane"]) or (a["status"] in ("idle", "done") and last_tag(a["path"]) in ASK_TAGS))]
+    if entry and entry[0] == "相手待ち" and not fresh:
         # GitHub says the move is someone else's (a review requested, a reply
-        # awaited); a decision its Claude asked or unsent text does not change
-        # that. Only a permission prompt is the user's move.
+        # awaited); an older decision its Claude asked or unsent text does not
+        # change that. Only a permission prompt is the user's move.
         if blocked:
             return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
         return entry[0], entry[1], r["pane"]
@@ -957,7 +961,7 @@ def decide(r, inputs, sync):
         return "あなた待ち", "「%s」" % shorten(inputs[a["pane"]], INPUT_WIDTH), a["pane"]
     if blocked:
         return "あなた待ち", "許可待ち", newest_agent(blocked)["pane"]
-    asking = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) in ASK_TAGS]
+    asking = [a for a in agents if a["status"] in ("idle", "done") and last_tag(a["path"]) in ASK_TAGS]
     if asking:
         return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
     # Claude said the next move is someone else's (a review, a reply, a merge).

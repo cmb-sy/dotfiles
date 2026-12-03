@@ -1849,3 +1849,27 @@ for r in json.load(sys.stdin):
   run "$CMD" --once
   cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
 }
+
+@test "同期が状態ファイルを書いた後に Claude が判断を求めたら、相手待ちでも【あなた待ち】にする" {
+  dxp_repo
+  dxp_status "$((NOW - 600))" '"2418": {"label": "相手待ち"}, "2419": {"label": "相手待ち"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2418),$(tab w1:t2 2419)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
+  mkdir -p "$TEST_TMPDIR/acct/projects/p"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"## 【要判断】\\n草案を見て"}]},"timestamp":"%s"}\n' "$(iso $((NOW - 60)))" >> "$(tx s1)"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"## 【要判断】\\n古い質問"}]},"timestamp":"%s"}\n' "$(iso $((NOW - 1200)))" >> "$(tx s2)"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q '^|#2418|【あなた待ち】|.*判断の依頼'
+  states | grep -q '^|#2419|【相手待ち】|'
+}
+
+@test "返答の先頭がバッククォートで囲んだ【要判断】でも、done のペインなら【あなた待ち】判断の依頼にする" {
+  dxp_repo
+  dxp_status "$((NOW - 600))" '"2442": {"label": "相手待ち"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2442)" "$(ag w1:t1 done s1)"
+  mkdir -p "$TEST_TMPDIR/acct/projects/p"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`【要判断】`\\n\\n`照合テストが未了`"}]},"timestamp":"%s"}\n' "$(iso $((NOW - 60)))" >> "$(tx s1)"
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q '^|#2442|【あなた待ち】|.*判断の依頼'
+}
