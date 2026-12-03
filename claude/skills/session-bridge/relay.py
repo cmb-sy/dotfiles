@@ -186,6 +186,10 @@ def tick(args, state: dict) -> dict | None:
         if len(targets) != 1:
             continue
         t = targets[0]
+        to = m.get("to_pane")
+        if (to and to != t["id"]) or m.get("to_repo") and not belongs(t["cwd"], m["to_repo"]):
+            state["delivered"].append(m["slug"])  # このペア宛てではない（第三のセッション宛て）
+            continue
         if opened(logs[t["id"]], m["slug"]):
             state["delivered"].append(m["slug"])
             continue
@@ -236,16 +240,35 @@ def notify(title: str, body: str, sound: str = "request") -> None:
 def daemon(args, state: dict, save) -> int:
     """Claude を使わずに見張り続ける。本人の手が要るときだけ通知を出す。"""
     args.progress = True
+    lock = os.path.join(STATE_DIR, "_".join(sorted(a.replace(":", "-") for a in args.panes)) + ".pid")
+    try:
+        other = int(open(lock).read().strip())
+        os.kill(other, 0)
+        print(f"すでに見張っている（pid {other}）", flush=True)
+        return 0
+    except (OSError, ValueError):
+        pass
+    open(lock, "w").write(str(os.getpid()))
+    try:
+        return _daemon_loop(args, state, save)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
+def _daemon_loop(args, state: dict, save) -> int:
     changed_at: dict[str, float] = {}
     stale_told: set[str] = set()
     end = time.time() + args.max_hours * 3600
-    notify("bridge-relay 開始", f"{args.panes[0]} と {args.panes[1]} を見張る", "none")
+    notify("session-bridge 見張り開始", f"{args.panes[0]} と {args.panes[1]} を見張る", "none")
     while time.time() < end:
         try:
             ev = tick(args, state)
         except (subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as e:
             # ペインが閉じた・herdr が応答しない
-            notify("bridge-relay 停止", f"ペインを読めない: {e}")
+            notify("session-bridge 見張り停止", f"ペインを読めない: {e}")
             return 1
         save()
         now = time.time()
@@ -279,11 +302,37 @@ def daemon(args, state: dict, save) -> int:
                 notify(f"{pid} が {args.stale // 60} 分動いていない",
                        "待っているジョブが失敗していないか、ペインを見て")
         time.sleep(args.interval)
-    notify("bridge-relay 終了", f"{args.max_hours} 時間たったので止めた", "none")
+    notify("session-bridge 見張り終了", f"{args.max_hours} 時間たったので止めた", "none")
     return 0
 
 
+def find_panes(repo: str, exclude: str | None, slug: str | None) -> list[dict]:
+    """repo で動いている Claude のペインを返す（worktree・サブディレクトリも含む）。
+    slug を渡すと、会話ログにその slug が出てくるペイン（そのメッセージを出した・開いた側）だけに絞る。"""
+    panes = json.loads(sh("herdr", "pane", "list"))["result"]["panes"]
+    hits = [{"pane": p["pane_id"], "cwd": p.get("cwd", ""), "status": p.get("agent_status")}
+            for p in panes
+            if p.get("agent") == "claude" and p["pane_id"] != exclude and belongs(p.get("cwd", ""), repo)]
+    if slug:
+        def mentions(pid: str) -> bool:
+            log = pane(pid)["log"]
+            return bool(log) and slug in open(log, encoding="utf-8", errors="ignore").read()
+        narrowed = [h for h in hits if mentions(h["pane"])]
+        return narrowed or hits
+    return hits
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "find-pane":
+        fp = argparse.ArgumentParser(prog="relay.py find-pane")
+        fp.add_argument("repo", help="相手のリポジトリの絶対パス")
+        fp.add_argument("--exclude", help="除くペイン（自分）")
+        fp.add_argument("--slug", help="このメッセージを扱ったペインに絞る（reply の親 slug）")
+        a = fp.parse_args(sys.argv[2:])
+        if not os.path.isabs(a.repo):
+            fp.error("repo は絶対パス")
+        print(json.dumps(find_panes(a.repo, a.exclude, a.slug), ensure_ascii=False))
+        return 0
     ap = argparse.ArgumentParser()
     ap.add_argument("panes", nargs=2, help="herdr のペイン id を 2 つ")
     ap.add_argument("--thread", help="session-bridge の thread_id（省略時は 2 つのリポジトリの最新）")
