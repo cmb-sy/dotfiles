@@ -1,7 +1,7 @@
 ---
 name: session-bridge
 description: 別プロセス・別リポジトリで動いている Claude Code セッションに、現在の文脈を見せたい、依頼・質問・回答・作業結果を引き継ぎたい、cross-repo handoff や継続的な session context の往復が必要なときに使う。herdr の上では、公開したメッセージを相手のペインで自動で開かせ、往復のあいだ Claude を使わない常駐の見張りが中継を続け、本人の手が要るときだけ通知する。同一リポジトリの別 worktree には使わない。
-argument-hint: "share <topic> [--to <ペイン id>] | open <slug> | reply <slug> [topic] | list"
+argument-hint: "（引数なし＝共有を始める） | share <topic> [--to <ペイン id>] | open <slug> | reply <slug> [topic] | list"
 user-invocable: true
 ---
 
@@ -10,7 +10,7 @@ user-invocable: true
 ## 概要
 同一マシン・同一ユーザー上の別リポジトリ間で、`~/.local/state/session-bridge/` を介して文脈を往復させる。各共有は上書きしない immutable message として発行し、`thread_id` と `parent_slug` で会話を継続する。初回の `share` だけで終了せず、相手に渡す情報が後から生じた時点で `reply` する。
 
-- **送る側**（repo A）: `/session-bridge share <topic>`
+- **送る側**（repo A）: `/session-bridge`（引数なし。`share` と同じで、topic は今の作業から作る）または `/session-bridge share <topic>`
 - **受け取る側**（repo B、別 repo 可）: `/session-bridge open <slug>`
 - **受信後に相手へ返す側**: `/session-bridge reply <受信slug> [topic]`
 
@@ -42,7 +42,7 @@ user-invocable: true
 4. 各候補を独立して処理し、1件の失敗で掃除全体を中断しない。削除成功後は `自動削除: <slug>（経過時間）`、失敗・スキップ時は対象と理由をユーザーへ通知してから本来のコマンドを続行する。削除対象がなければ通知しない。
 
 ## 中継の形を選ぶ（share の最初）
-share を始めたら、メッセージを書く前に `AskUserQuestion` を 1 回呼ぶ（header: `中継`）。質問は「相手のセッションとのやり取りを、どう中継しますか？」。選択肢:
+引数なしの `/session-bridge` は `share` として扱う。share を始めたら、メッセージを書く前に `AskUserQuestion` を 1 回呼ぶ（header: `中継`）。質問は「相手のセッションとのやり取りを、どう中継しますか？」。選択肢:
 
 1. 自動で見張る（推奨） — 相手のペインを常駐の見張りが見続け、メッセージを双方に自動で開かせる。質問・判断の依頼・失敗・30 分の無変化のときだけ通知する。Claude のトークンは増えない
 2. 手動 — 受信コマンドを見せるだけ。相手のタブで `/session-bridge open` を本人が打つ
@@ -151,7 +151,7 @@ share を始めたら、メッセージを書く前に `AskUserQuestion` を 1 �
 ## Quick Reference
 | 目的 | コマンド |
 |------|----------|
-| 現在の文脈を共有バスへ（最初に自動か手動かを選ぶ） | `/session-bridge share <topic>` |
+| 現在の文脈を相手へ（最初に自動か手動かを選ぶ） | `/session-bridge`（または `share <topic>`） |
 | 別セッション（別 repo 可）で受け取る | `/session-bridge open <slug>` |
 | 受信後に質問・回答・結果を返す | `/session-bridge reply <slug> [topic]` |
 | 共有中の slug 一覧 | `/session-bridge list` |
