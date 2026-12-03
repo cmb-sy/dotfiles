@@ -179,6 +179,8 @@ STATUS_RANK = ["working", "blocked", "waiting", "done", "idle"]
 # The tag that ends a row, "【作業中】" and the like, coloured by whose move it is.
 # The repository beside a row under a label.
 REPO_STYLE = "36"
+# The session number (the Claude pane's id) after the time.
+SESSION_STYLE = "35"
 TAG_STYLE = {"作業中": "1;32", "あなた待ち": "1;31", "相手待ち": "33",
              "未着手": "90", "済み": "90", "指示待ち": "90"}
 # Unsent text shown in 【あなた待ち】「…」 is cut at this many columns.
@@ -919,6 +921,10 @@ def build(t, me):
             r["summary"] = one_phrase(conclusion) or fallback
         else:
             r["summary"] = fallback
+        if mode != "none" and info and clean(info["title"]):
+            # A row on an issue shows the issue's title, not the last reply's summary;
+            # the label's rest stays beside it so a title from the wrong repository shows.
+            r["summary"] = fallback
         if r["tab"] is None:
             # A row without a tab has no conversation: its issue's title is all it has.
             r["summary"] = titled.get(r["number"]) or fallback
@@ -1184,14 +1190,25 @@ def when(at, t):
 
 def cells(r, t):
     # The repository shows only under a label, where rows of several repositories meet.
-    return shorten(r["ident"], ISSUE_WIDTH), r.get("repo_col", ""), r["marker"], "【%s】" % r["tag"], when(r["last"], t)
+    return (shorten(r["ident"], ISSUE_WIDTH), r.get("repo_col", ""), r["marker"], "【%s】" % r["tag"],
+            when(r["last"], t), session_no(r))
+
+
+def session_no(r):
+    # The pane of the row's Claude, as herdr names it without the workspace
+    # ("p5J"): the handle to ask another session for work by. Only rows with
+    # a Claude have one.
+    pane = r.get("pane") or ""
+    if os.environ.get("HERDR_ISSUES_SESSION") == "0":
+        return ""
+    return pane.split(":", 1)[1] if r.get("agents") and ":" in pane else ""
 
 
 def styles(r, t):
     # One style per cell, in the order of cells().
     today = r["last"] is not None and \
         datetime.fromtimestamp(r["last"]).date() == datetime.fromtimestamp(t).date()
-    return "1", REPO_STYLE, "1", TAG_STYLE[r["tag"]], TODAY_STYLE if today else "1"
+    return "1", REPO_STYLE, "1", TAG_STYLE[r["tag"]], TODAY_STYLE if today else "1", SESSION_STYLE
 
 
 def table(rows, t, band=None):
@@ -1199,7 +1216,7 @@ def table(rows, t, band=None):
     # Given a width, the name is a coloured band that wide; without one it is plain text.
     # Each line is (pieces, row key or None); columns line up across repositories.
     parts = sections(rows)
-    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(5)]
+    widths = [max((width(cells(r, t)[i]) for r in rows), default=0) for i in range(6)]
     lines = []
     for name, group in parts:
         if lines:

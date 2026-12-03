@@ -22,7 +22,7 @@ Claude session writes (the progress mod's flow tool) to
 <HERDR_PROGRESS_FLOW>/flow/<session id>.json as {"title", "steps": [{"state":
 done|now|next, "text"}]}; the session id is the one herdr reports for the pane.
 """
-import json, os, select, subprocess, sys, termios, time, tty, unicodedata
+import json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
 
 HERDR = os.environ.get("HERDR_BIN") or "herdr"
 HOME = os.path.expanduser("~")
@@ -160,7 +160,7 @@ def toggle():
 FLOW_DIR = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
                         os.path.join(HOME, ".cache", "herdr-progress"), "flow")
 FLOW_MARK = {"done": "[済]", "now": "[今]", "next": "[次]"}
-FLOW_STYLE = {"done": "37", "now": "1;33", "next": "97"}
+FLOW_STYLE = {"done": "2;37", "now": "1;33", "next": "97"}
 
 
 def read_flow(session):
@@ -195,17 +195,30 @@ def wrap(line, width):
     return out + [cur] if cur else out or [""]
 
 
+FLOW_ICON = {"done": "✓", "now": "▶", "next": "·"}
+ICON_STYLE = {"done": "32", "now": "1;33", "next": DIM}
+LABEL_STYLE = "2;37"
+
+
+def hanging(icon, icon_style, words, style, width):
+    # An icon, then the text folded under itself, so each step reads as one block.
+    lines = wrap(words, width - 2)
+    out = ["\x1b[%sm%s\x1b[0m \x1b[%sm%s\x1b[0m" % (icon_style, icon, style, lines[0])]
+    return out + ["  \x1b[%sm%s\x1b[0m" % (style, r) for r in lines[1:]]
+
+
 def flow_rows(flow, width):
+    # The goal first, large, then the steps with how many are done.
     if not flow:
         return []
-    rows = [""]
-    for r in wrap(flow["title"] or "ここまでの流れ", width):
-        rows.append("\x1b[%sm%s\x1b[0m" % (TITLE, r))
-    for i, s in enumerate(flow["steps"]):
-        if i:
-            rows.append("\x1b[37m  ↓\x1b[0m")
-        for r in wrap("%s %s" % (FLOW_MARK[s["state"]], text(s["text"])), width):
-            rows.append("\x1b[%sm%s\x1b[0m" % (FLOW_STYLE[s["state"]], r))
+    rows = ["", "\x1b[%smGOAL\x1b[0m" % LABEL_STYLE]
+    rows += ["\x1b[1;97m%s\x1b[0m" % r for r in wrap(flow["title"] or "（ゴール未設定）", width)]
+    steps = flow["steps"]
+    done = sum(1 for s in steps if s["state"] == "done")
+    rows += ["", "\x1b[%smSTEPS  %d/%d\x1b[0m" % (LABEL_STYLE, done, len(steps))]
+    for s in steps:
+        rows += hanging(FLOW_ICON[s["state"]], ICON_STYLE[s["state"]], text(s["text"]),
+                        FLOW_STYLE[s["state"]], width)
     return rows
 
 
@@ -215,13 +228,11 @@ STATE_MARK = {"idle": "○", "working": "●", "blocked": "!"}
 
 def body(state, tick):
     # The time, then the Claude agent's state; working spins.
-    rows = ["\x1b[%sm%s\x1b[0m" % (TITLE, time.strftime("%H:%M")), ""]
+    clock = "\x1b[%sm%s\x1b[0m" % (TITLE, time.strftime("%H:%M"))
     if not state or state == "unknown":
-        rows.append("\x1b[%sm· no agent\x1b[0m" % DIM)
-        return rows
+        return [clock + "  \x1b[%sm· no agent\x1b[0m" % DIM]
     mark = SPINNER[tick % len(SPINNER)] if state == "working" else STATE_MARK.get(state, "·")
-    rows.append("\x1b[%sm%s %s\x1b[0m" % (STATE_STYLE.get(state, "1"), mark, state))
-    return rows
+    return [clock + "  \x1b[%sm%s %s\x1b[0m" % (STATE_STYLE.get(state, "1"), mark, state)]
 
 
 # The pane's ground: a grey a step lighter than the conversation's, kept under
@@ -234,7 +245,15 @@ def edged(rows, cols, height):
     edge = "\x1b[%s;%sm│\x1b[0m " % (BG, DIM)
     rows = rows[:height] + [""] * max(height - len(rows), 0)
     ground = "\x1b[0;%sm" % BG
-    return [ground + (edge + r).replace("\x1b[0m", ground) for r in rows]
+    # Pad with spaces to the pane's width: herdr does not paint an erased line
+    # end with the current background, so the grey would stop at the text.
+    return [ground + (edge + r).replace("\x1b[0m", ground) + " " * max(cols - shown(edge + r), 0)
+            for r in rows]
+
+
+def shown(row):
+    # Display columns of a row, escape sequences left out.
+    return sum(cells(c) for c in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row))
 
 
 def panel(pid):

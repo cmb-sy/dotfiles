@@ -66,7 +66,7 @@ EOF
   export HERDR_ISSUES_NOW="$NOW"
   export HERDR_ISSUES_REPOS="$TEST_TMPDIR/repos"
   export HERDR_ISSUES_GROUPS="$TEST_TMPDIR/groups"
-  export HERDR_ISSUES_AI=0
+  export HERDR_ISSUES_AI=0 HERDR_ISSUES_SESSION=0
   export HERDR_ISSUES_LABELS="$TEST_TMPDIR/labels"
   export HERDR_ISSUES_SUMMARY="$TEST_TMPDIR/summary"
   export HERDR_ISSUES_SOCKET="$TEST_TMPDIR/no-socket"
@@ -935,9 +935,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(printf '%s\n' "$output" | grep -cF 'この結論は出ない')" -eq 0 ]
 }
 
-@test "last モード（既定）は見出しの結論の最初の一文を、30 桁までで概要にする" {
+@test "last モード（既定）は、issue の無い行で見出しの結論の最初の一文を、30 桁までで概要にする" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w1:t2 '#13 画面調整')" \
+  state "$(ws w1 🤖app)" "$(tab w1:t1 'ログイン修正'),$(tab w1:t2 '画面調整')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2 "$TEST_TMPDIR/ra")"
   reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
   reply s2 '## 【回答】 ログイン画面の修正方針をユーザーに決めてもらう必要がある．残りは別'
@@ -945,8 +945,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s2 120
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|bin/login を直した"
-  cells | grep -qxF "|#13|2分前|ログイン画面の修正方針をユー…"
+  cells | grep -qxF "|ログイン修正|1分前|bin/login を直した"
+  cells | grep -qxF "|画面調整|2分前|ログイン画面の修正方針をユー…"
   [ "$(printf '%s\n' "$output" | grep -cF 'テストも通した')" -eq 0 ]
 }
 
@@ -975,7 +975,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
 @test "概要の設定は PJ ごとに効き、不正な行・モード・コメントは無視する" {
   repo ra o/a
   printf '%s\n' '# comment' '' 'app title' 'lib bogus' 'only-one-word' 'lib none extra' '#x none' > "$HERDR_ISSUES_SUMMARY"
-  state "$(ws w1 🤖app),$(ws w2 🤖lib)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w2:t1 '#13 画面調整')" \
+  state "$(ws w1 🤖app),$(ws w2 🤖lib)" "$(tab w1:t1 '#12 ログイン修正'),$(tab w2:t1 '画面調整')" \
     "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w2:t1 idle s2 "$TEST_TMPDIR/ra")"
   reply s1 '## 【完了】 app の結論'
   reply s2 '## 【完了】 lib の結論'
@@ -984,7 +984,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
-  cells | grep -qxF "|#13|2分前|lib の結論"
+  cells | grep -qxF "|画面調整|2分前|lib の結論"
 }
 
 @test "1 件を 1 行で書き、issue・印・札・最終対応・概要の列をそろえる" {
@@ -1690,30 +1690,30 @@ PY
 
 @test "AI の要約が使えれば、最後の返答をその 1 文にし、同じ返答では二度呼ばない" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  state "$(ws w1 🤖app)" "$(tab w1:t1 'ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
   reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
   log_at s1 60
   export HERDR_ISSUES_AI=1
   export HERDR_ISSUES_AI_CMD="cat > '$TEST_TMPDIR/ai-in'; echo call >> '$TEST_TMPDIR/ai-calls'; echo 'ログインの不具合を直した。'"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|ログインの不具合を直した"
+  cells | grep -qxF "|ログイン修正|1分前|ログインの不具合を直した"
   [ -s "$TEST_TMPDIR/ai-in" ]
   run "$CMD" --once
-  cells | grep -qxF "|#12|1分前|ログインの不具合を直した"
+  cells | grep -qxF "|ログイン修正|1分前|ログインの不具合を直した"
   [ "$(wc -l < "$TEST_TMPDIR/ai-calls")" -eq 1 ]
 }
 
 @test "AI の要約が失敗・空なら、見出しの結論に戻る" {
   repo ra o/a
-  state "$(ws w1 🤖app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  state "$(ws w1 🤖app)" "$(tab w1:t1 'ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
   reply s1 '## 【完了】 [ログイン] `bin/login` を直した。テストも通した'
   log_at s1 60
   export HERDR_ISSUES_AI=1
   export HERDR_ISSUES_AI_CMD="exit 1"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#12|1分前|bin/login を直した"
+  cells | grep -qxF "|ログイン修正|1分前|bin/login を直した"
 }
 
 @test "ラベルは Claude の会話に付くので、タブ名を変えても外れない" {
@@ -1767,7 +1767,7 @@ for r in json.load(sys.stdin):
   # No colour and no table: the whole output is one JSON value.
   [[ "$output" != *$'\e'* ]]
   run -0 jq_rows
-  printf '%s\n' "$output" | grep -qxF "o/a|12|相手待ち|レビューを待っている|60"
+  printf '%s\n' "$output" | grep -qxF "o/a|12|相手待ち|ログイン修正 — o/a の題 12|60"
   printf '%s\n' "$output" | grep -qxF "o/a|13|作業中|画面調整 — o/a の題 13|120"
   printf '%s\n' "$output" | grep -qxF "o/b|null|指示待ち||$((2 * DAY))"
   [ "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" -eq 3 ]
@@ -1828,4 +1828,24 @@ for r in json.load(sys.stdin):
   [ "$status" -eq 0 ]
   ! printf '%s\n' "$output" | grep -qx ' *obsidian'
   [ "$(printf '%s\n' "$output" | sed -n '/^ *dxp$/,/^$/p' | grep -c '#24')" -eq 2 ]
+}
+
+@test "Claude のいる行は、時刻の後ろにそのペインの番号（ワークスペースを除いた id）を出す" {
+  repo ra o/a
+  state "$(ws w1 app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  HERDR_ISSUES_SESSION=1 run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -qxF "|#12|【指示待ち】|1分前|ps1|ログイン修正 — o/a の題 12"
+  HERDR_ISSUES_SESSION=0 run "$CMD" --once
+  [ "$(printf '%s\n' "$output" | grep -c ps1)" -eq 0 ]
+}
+
+@test "issue の行は、最後の返答の要約ではなく issue の題を出す" {
+  repo ra o/a
+  state "$(ws w1 app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  reply s1 '## 【完了】 bin/login を直した'
+  log_at s1 60
+  run "$CMD" --once
+  cells | grep -qxF "|#12|1分前|ログイン修正 — o/a の題 12"
 }

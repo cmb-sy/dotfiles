@@ -104,9 +104,9 @@ sys.stdout.write(out.decode())' "$CMD"
 }
 
 
-@test "panel: 今の時刻と agent の状態だけを出し、working は回る印にする" {
+@test "panel: 今の時刻と agent の状態を 1 行に出し、working は回る印にする" {
   FAKE_STATE=working panel_run
-  printf '%s\n' "$plain" | grep -qE '^[0-9]{2}:[0-9]{2}$'
+  printf '%s\n' "$plain" | grep -qE '[0-9]{2}:[0-9]{2}  .+ working'
   printf '%s' "$output" | grep -qE $'\e\\[1;33m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] working'
   FAKE_STATE=idle panel_run
   printf '%s' "$output" | grep -qF $'\e[1;32m○ idle'
@@ -121,18 +121,25 @@ m = types.ModuleType('hp'); exec(compile(src, 'hp', 'exec'), m.__dict__)
 print($1)" "$CMD"
 }
 
-@test "panel: 会話が書いた流れを、済は薄く・今は黄の太字で、↓ でつないで折り返して出す" {
+@test "panel: 状態の下にゴール、続けて済んだ数と段を出し、段は印の後ろで折り返す" {
   export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow-root"
   mkdir -p "$HERDR_PROGRESS_FLOW/flow"
-  printf '%s' '{"title":"","steps":[{"state":"done","text":"一二三四五六七八九十"},{"state":"now","text":"今の段"},{"state":"next","text":"次"}]}' \
+  printf '%s' '{"title":"番号を出す","steps":[{"state":"done","text":"一二三四五六七八九十"},{"state":"now","text":"今の段"},{"state":"next","text":"次"}]}' \
     > "$HERDR_PROGRESS_FLOW/flow/s-1.json"
   run flow_py "'\n'.join(m.flow_rows(m.read_flow('s-1'), 12))"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ここまでの流れ"* ]]
-  # grep -F: [済] would be a bracket pattern inside [[ == ]].
-  grep -qF $'\e[37m[済] 一二三\e[0m' <<<"$output"
-  grep -qF $'\e[1;33m[今] 今の段\e[0m' <<<"$output"
-  [[ "$output" == *"↓"* ]]
+  plain="$(printf '%s\n' "$output" | sed -E 's/\x1b\[[0-9;]*m//g')"
+  [ "$(printf '%s\n' "$plain" | sed -n 2,3p | tr '\n' '|')" = "GOAL|番号を出す|" ]
+  printf '%s\n' "$plain" | grep -qxF "STEPS  1/3"
+  # 12 columns: the icon and a space, then 10 columns of text; the rest hangs under it.
+  printf '%s\n' "$plain" | grep -qxF "✓ 一二三四五"
+  printf '%s\n' "$plain" | grep -qxF "  六七八九十"
+  grep -qF $'\e[1;33m▶\e[0m \e[1;33m今の段' <<<"$output"
+  printf '%s\n' "$plain" | grep -qxF "· 次"
+  # Without a title the goal says so.
+  printf '%s' '{"steps":[{"state":"now","text":"x"}]}' > "$HERDR_PROGRESS_FLOW/flow/s-3.json"
+  run flow_py "'\n'.join(m.flow_rows(m.read_flow('s-3'), 20))"
+  [[ "$output" == *"（ゴール未設定）"* ]]
 }
 
 @test "panel: 流れのファイルが無い・壊れている・id に / を含むときは何も足さない" {
