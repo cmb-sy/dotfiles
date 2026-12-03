@@ -186,6 +186,9 @@ def tick(args, state: dict) -> dict | None:
         if len(targets) != 1:
             continue
         t = targets[0]
+        if m.get("relay") == "manual":
+            state["delivered"].append(m["slug"])  # 本人が手動で中継すると選んだ thread
+            continue
         to = m.get("to_pane")
         if (to and to != t["id"]) or m.get("to_repo") and not belongs(t["cwd"], m["to_repo"]):
             state["delivered"].append(m["slug"])  # このペア宛てではない（第三のセッション宛て）
