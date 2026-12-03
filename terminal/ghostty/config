@@ -80,7 +80,9 @@ font-codepoint-map = U+F111B,U+F121A,U+F125F,U+F13FF,U+F1997-U+F1998=FiraCode Ne
 window-padding-y = 2,8
 window-padding-x = 24,24
 window-padding-balance = true
-window-padding-color = extend
+# extend-always: also paint the right padding with the progress pane's grey ground
+# (plain extend skips rows it judges would look odd, leaving a dark strip).
+window-padding-color = extend-always
 fullscreen = false
 macos-titlebar-style = tabs
 window-theme = auto
