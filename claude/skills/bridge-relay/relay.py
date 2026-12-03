@@ -198,6 +198,13 @@ def tick(args, state: dict) -> dict | None:
         return {"event": "question", "thread": thread, "panes": snap}
     state["asked"] = [s["pane"] for s in snap if s["question"]]
 
+    seen = state.setdefault("last", {})
+    changed = [x["pane"] for x in snap if x["last"] and seen.get(x["pane"]) != x["last"]]
+    for x in snap:
+        seen[x["pane"]] = x["last"]
+    if changed and args.progress:
+        return {"event": "progress", "thread": thread, "changed": changed, "panes": snap}
+
     last = msgs[-1]
     if (not last.get("expects_reply") and all(p["status"] in READY for p in panes)
             and not any(s["question"] for s in snap)):
@@ -211,6 +218,7 @@ def main() -> int:
     ap.add_argument("--thread", help="session-bridge の thread_id（省略時は 2 つのリポジトリの最新）")
     ap.add_argument("--interval", type=int, default=20, help="見張る間隔（秒、5〜600）")
     ap.add_argument("--heartbeat", type=int, default=900, help="何も起きなくても報告する間隔（秒、60〜3600）")
+    ap.add_argument("--progress", action="store_true", help="どちらかのペインの最後の報告が変わるたびに終わって知らせる")
     ap.add_argument("--once", action="store_true", help="1 回だけ見て、状態を出して終わる")
     ap.add_argument("--answer", metavar="PANE", help="このペインの質問に答える（--choice か --text と使う）")
     ap.add_argument("--choice", type=int, help="選択肢の番号（1 始まり）")

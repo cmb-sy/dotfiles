@@ -32,13 +32,14 @@ python3 ~/.claude/skills/bridge-relay/relay.py <ペインA> <ペインB> --once
 python3 ~/.claude/skills/bridge-relay/relay.py <ペインA> <ペインB>
 ```
 
-Bash の `run_in_background: true` で起動する。終わると呼び戻されるので、それまで待つ（ポーリングしない）。
+本人が「逐一報告して」と頼んだときは `--progress --heartbeat 300` を付ける。Bash の `run_in_background: true` で起動する。終わると呼び戻されるので、それまで待つ（ポーリングしない）。
 スクリプトは次のどれかが起きたら JSON を 1 つ出して終わる。
 
 | event | 起きたこと | すること |
 |---|---|---|
 | `relayed` | 新しいメッセージを相手のペインで開かせた | 何を誰に渡したかを報告し、3 を起動し直す |
 | `question` | どちらかのペインが質問（選択肢）で止まった | 4 で取り次ぐ。終わったら 3 を起動し直す |
+| `progress` | `--progress` を付けたとき、どちらかのペインの最後の報告が変わった | 変わったペインの報告の要点を短く出し、3 を起動し直す |
 | `heartbeat` | 15 分なにも起きていない | 状態の表だけを短く報告し、3 を起動し直す |
 | `finished` | 最後のメッセージが返信を求めておらず、両方とも待機中 | 終わりの報告をして止まる |
 | `no_thread` | 2 つのリポジトリの間に thread が無い | 状態を報告して止まる |
