@@ -207,7 +207,8 @@ def tick(args, state: dict) -> dict | None:
 
     last = msgs[-1]
     if (not last.get("expects_reply") and all(p["status"] in READY for p in panes)
-            and not any(s["question"] for s in snap)):
+            and not any(s["question"] for s in snap)
+            and not any(("要判断" in s["last"] or "依頼" in s["last"]) and "【完了】" not in s["last"][:20] for s in snap)):
         return {"event": "finished", "thread": thread, "last_topic": last.get("topic"), "panes": snap}
     return None
 
