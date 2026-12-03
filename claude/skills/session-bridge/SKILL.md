@@ -41,8 +41,16 @@ user-invocable: true
 3. `open <slug>` / `reply <slug>` の対象 slug は、そのコマンド中は古くても削除対象から除外する。
 4. 各候補を独立して処理し、1件の失敗で掃除全体を中断しない。削除成功後は `自動削除: <slug>（経過時間）`、失敗・スキップ時は対象と理由をユーザーへ通知してから本来のコマンドを続行する。削除対象がなければ通知しない。
 
+## 中継の形を選ぶ（share の最初）
+share を始めたら、メッセージを書く前に `AskUserQuestion` を 1 回呼ぶ（header: `中継`）。質問は「相手のセッションとのやり取りを、どう中継しますか？」。選択肢:
+
+1. 自動で見張る（推奨） — 相手のペインを常駐の見張りが見続け、メッセージを双方に自動で開かせる。質問・判断の依頼・失敗・30 分の無変化のときだけ通知する。Claude のトークンは増えない
+2. 手動 — 受信コマンドを見せるだけ。相手のタブで `/session-bridge open` を本人が打つ
+
+選んだ形を `meta.json` の `relay`（`auto` か `manual`）に書く。reply は親の `relay` を引き継ぎ、聞き直さない。親に `relay` が無い（古いメッセージ）ときだけ、reply でも同じ質問をする。herdr の外（環境変数 `HERDR_PANE_ID` が無い）では聞かずに `manual` にする。
+
 ## 公開後の配達（share / reply 共通）
-公開したメッセージは、相手のペインで自動で開かせる。本人に中継させない。
+`relay: auto` なら、公開したメッセージを相手のペインで自動で開かせる。`relay: manual` なら手順 4 だけを行う。
 
 1. 相手のペインを決める（環境変数 `HERDR_PANE_ID` が無い＝herdr の外なら、手順 4 の手動に回る）:
    - share: 引数 `--to <ペイン id>` があればそれ。無ければ相手のリポジトリを本人に聞き、`python3 ~/.claude/skills/session-bridge/relay.py find-pane <相手の repo の絶対パス> --exclude "$HERDR_PANE_ID"` の候補から選ぶ
@@ -78,7 +86,7 @@ user-invocable: true
 4. `~/.local/state/session-bridge/.tmp-<slug>/` を排他的に mode `0700` で作り、以下をすべて書く:
    - `project-state.json`: `handover` version 5 スキーマ。パスは絶対パスにし、受信側への依頼・確定事実・`next_action` を本文だけで理解できるようにする。
    - `brief.md`: `project-state.json` から生成する。未コミット参照物は、別 repo から参照不能であることと必要な要点を明記する。
-   - `meta.json`: `bridge_version: 2`, `message_type: "request"`, `thread_id: <新規slug>`, `parent_slug: null`, `expects_reply`, `topic`, `request`, `origin_repo`, `origin_branch`, `created_at`、宛先の `to_repo`（相手の repo の絶対パス）と、herdr の上なら `to_pane`。宛先は公開の前に「公開後の配達」の手順 1 で決める。見張りは宛先が違うペインには配らない（同じ thread に第三のセッションが入るとき、誤配を防ぐ）。`request` は受信側にしてほしいことを1〜3文で記述する。`expects_reply` は作業結果・回答を戻してほしい場合は `true`、一方向の情報共有なら `false` とし、不明なら公開前にユーザーへ確認する。
+   - `meta.json`: `bridge_version: 2`, `message_type: "request"`, `thread_id: <新規slug>`, `parent_slug: null`, `expects_reply`, `topic`, `request`, `origin_repo`, `origin_branch`, `created_at`、`relay`（「中継の形を選ぶ」の答え）、宛先の `to_repo`（相手の repo の絶対パス）と、herdr の上なら `to_pane`。宛先は公開の前に「公開後の配達」の手順 1 で決める。見張りは宛先が違うペインには配らない（同じ thread に第三のセッションが入るとき、誤配を防ぐ）。`request` は受信側にしてほしいことを1〜3文で記述する。`expects_reply` は作業結果・回答を戻してほしい場合は `true`、一方向の情報共有なら `false` とし、不明なら公開前にユーザーへ確認する。
 5. 3ファイルを再読してJSON妥当性と必須フィールドを検証し、既知のPII・secretをレビューして除去する。自動検出だけで完全性を保証しない。問題があれば一時ディレクトリを削除して終了する。
 6. 一時ディレクトリを、既存パスを置換しない排他的な atomic rename で `~/.local/state/session-bridge/<slug>/` へ公開する。競合なら一時ディレクトリを削除し、slug 生成から再試行する。公開後の3ファイルは変更せず、更新時は新しい message を発行する。
 7. 「公開後の配達（share / reply 共通）」に従って相手のペインで開かせる。
@@ -104,6 +112,7 @@ user-invocable: true
    - `thread_id`: 親が version 2 なら親の `thread_id`、version 1 なら親の `<slug>`
    - `parent_slug`: `<slug>`
    - `message_type`: `question | answer | update | result` から内容に合う値
+   - `relay`: 親の値を引き継ぐ
    - `to_repo`・`to_pane`: 宛先。親の送り手に返すなら親の `origin_repo` と、そのペイン。別のリポジトリ宛てなら、そのリポジトリとペイン
    - `expects_reply`: `question` は `true`、`result` は原則 `false`。`answer` は相手の作業結果を待つ場合のみ `true`、回答だけで完結するなら `false`。`update` は具体的な返答・対応を求める場合のみ `true`。不明なら公開前にユーザーへ確認する
 3. `request` には、相手に知ってほしい情報と次にしてほしいことを自己完結する1〜3文で書く。単に「前の続き」「相手に伝えて」だけにしない。
@@ -142,7 +151,7 @@ user-invocable: true
 ## Quick Reference
 | 目的 | コマンド |
 |------|----------|
-| 現在の文脈を共有バスへ | `/session-bridge share <topic>` |
+| 現在の文脈を共有バスへ（最初に自動か手動かを選ぶ） | `/session-bridge share <topic>` |
 | 別セッション（別 repo 可）で受け取る | `/session-bridge open <slug>` |
 | 受信後に質問・回答・結果を返す | `/session-bridge reply <slug> [topic]` |
 | 共有中の slug 一覧 | `/session-bridge list` |
