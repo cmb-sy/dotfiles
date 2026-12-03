@@ -158,6 +158,15 @@ def snapshot(panes: list[dict], logs: dict) -> list[dict]:
             for p in panes]
 
 
+def receiver_done(last: dict, panes: list[dict], snap: list[dict]) -> bool:
+    """最後のメッセージを受けた側が、そのあと【完了】を報告しているか。
+    返信を求めないメッセージでも、受けた側にはまだ作業がある（例: 切り替えてよい → 切り替える）。"""
+    for p, x in zip(panes, snap):
+        if not belongs(p["cwd"], last.get("origin_repo", "")):
+            return x["last"].lstrip("`# ").startswith("【完了】")
+    return False
+
+
 def tick(args, state: dict) -> dict | None:
     panes = [pane(a) for a in args.panes]
     logs = {p["id"]: read_log(p["log"]) for p in panes}
@@ -208,7 +217,7 @@ def tick(args, state: dict) -> dict | None:
     last = msgs[-1]
     if (not last.get("expects_reply") and all(p["status"] in READY for p in panes)
             and not any(s["question"] for s in snap)
-            and not any(("要判断" in s["last"] or "依頼" in s["last"]) and "【完了】" not in s["last"][:20] for s in snap)):
+            and receiver_done(last, panes, snap)):
         return {"event": "finished", "thread": thread, "last_topic": last.get("topic"), "panes": snap}
     return None
 
