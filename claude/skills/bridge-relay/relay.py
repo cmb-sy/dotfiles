@@ -225,6 +225,64 @@ def tick(args, state: dict) -> dict | None:
     return None
 
 
+def notify(title: str, body: str, sound: str = "request") -> None:
+    try:
+        sh("herdr", "notification", "show", title, "--body", body[:200], "--sound", sound)
+    except subprocess.CalledProcessError:
+        pass
+    print(time.strftime("%H:%M"), title, "|", body, flush=True)
+
+
+def daemon(args, state: dict, save) -> int:
+    """Claude を使わずに見張り続ける。本人の手が要るときだけ通知を出す。"""
+    args.progress = True
+    changed_at: dict[str, float] = {}
+    stale_told: set[str] = set()
+    end = time.time() + args.max_hours * 3600
+    notify("bridge-relay 開始", f"{args.panes[0]} と {args.panes[1]} を見張る", "none")
+    while time.time() < end:
+        try:
+            ev = tick(args, state)
+        except (subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as e:
+            # ペインが閉じた・herdr が応答しない
+            notify("bridge-relay 停止", f"ペインを読めない: {e}")
+            return 1
+        save()
+        now = time.time()
+        if ev:
+            snap = {x["pane"]: x for x in ev.get("panes", [])}
+            kind = ev["event"]
+            if kind == "relayed":
+                for r in ev["relayed"]:
+                    notify("中継した", f"{r['to']} に「{r['topic']}」を開かせた", "none")
+            elif kind == "question":
+                for x in snap.values():
+                    if x["question"]:
+                        q = (x["question"]["questions"] or [{}])[0].get("question", "")
+                        notify(f"{x['pane']} が質問で止まっている", q)
+            elif kind == "progress":
+                for pid in ev["changed"]:
+                    changed_at[pid] = now
+                    stale_told.discard(pid)
+                    head = snap[pid]["last"].lstrip("`#> ")
+                    if head.startswith(("【要判断】", "【失敗】", "【相手待ち】")):
+                        notify(f"{pid} {head[:6]}", snap[pid]["last"])
+            elif kind == "finished":
+                notify("往復が終わったかも", f"{ev.get('last_topic', '')}。残りが済んだかペインで確かめて", "done")
+        for pid in args.panes:
+            changed_at.setdefault(pid, now)
+            if pid in stale_told or now - changed_at[pid] < args.stale:
+                continue
+            p = pane(pid)
+            if p["status"] != "working":
+                stale_told.add(pid)
+                notify(f"{pid} が {args.stale // 60} 分動いていない",
+                       "待っているジョブが失敗していないか、ペインを見て")
+        time.sleep(args.interval)
+    notify("bridge-relay 終了", f"{args.max_hours} 時間たったので止めた", "none")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("panes", nargs=2, help="herdr のペイン id を 2 つ")
@@ -232,6 +290,9 @@ def main() -> int:
     ap.add_argument("--interval", type=int, default=20, help="見張る間隔（秒、5〜600）")
     ap.add_argument("--heartbeat", type=int, default=900, help="何も起きなくても報告する間隔（秒、60〜3600）")
     ap.add_argument("--progress", action="store_true", help="どちらかのペインの最後の報告が変わるたびに終わって知らせる")
+    ap.add_argument("--daemon", action="store_true", help="Claude を使わずに見張り続け、本人の手が要るときだけ通知する")
+    ap.add_argument("--stale", type=int, default=1800, help="--daemon: この秒数動かないペインを知らせる（300〜7200）")
+    ap.add_argument("--max-hours", type=int, default=12, help="--daemon: この時間で止まる（1〜24）")
     ap.add_argument("--once", action="store_true", help="1 回だけ見て、状態を出して終わる")
     ap.add_argument("--answer", metavar="PANE", help="このペインの質問に答える（--choice か --text と使う）")
     ap.add_argument("--choice", type=int, help="選択肢の番号（1 始まり）")
@@ -250,6 +311,8 @@ def main() -> int:
         ap.error("--interval は 5〜600、--heartbeat は 60〜3600")
     if args.panes[0] == args.panes[1]:
         ap.error("同じペインを 2 つ渡している")
+    if not 300 <= args.stale <= 7200 or not 1 <= args.max_hours <= 24:
+        ap.error("--stale は 300〜7200、--max-hours は 1〜24")
 
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     key = "_".join(sorted(a.replace(":", "-") for a in args.panes))
@@ -260,6 +323,12 @@ def main() -> int:
         state = {}
     state.setdefault("delivered", [])
     state.setdefault("asked", [])
+
+    def save() -> None:
+        json.dump(state, open(state_path, "w", encoding="utf-8"), ensure_ascii=False)
+
+    if args.daemon:
+        return daemon(args, state, save)
 
     start = time.time()
     try:
