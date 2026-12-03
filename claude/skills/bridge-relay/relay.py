@@ -218,7 +218,10 @@ def tick(args, state: dict) -> dict | None:
     if (not last.get("expects_reply") and all(p["status"] in READY for p in panes)
             and not any(s["question"] for s in snap)
             and receiver_done(last, panes, snap)):
-        return {"event": "finished", "thread": thread, "last_topic": last.get("topic"), "panes": snap}
+        key = [x["last"] for x in snap]
+        if state.get("finished_seen") != key:  # 同じ状態で何度も出さない（別件の【完了】で起こされ続けないため）
+            state["finished_seen"] = key
+            return {"event": "finished", "thread": thread, "last_topic": last.get("topic"), "panes": snap}
     return None
 
 
