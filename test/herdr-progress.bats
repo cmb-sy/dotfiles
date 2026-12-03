@@ -31,16 +31,8 @@ teardown() { rm -rf "$TEST_TMPDIR"; }
 pane() { printf '{"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1","label":"%s","agent":"%s"}' "$1" "${2:-}" "${3:-}"; }
 panes() { local IFS=,; export FAKE_PANES="{\"result\":{\"panes\":[$*]}}"; }
 
-@test "toggle: Claude の会話には、その会話の id の名前でファイルを置き、ペインは分けない" {
+@test "toggle: キーを押したペインのタブで、Claude のペインの右に約 16 桁で開く" {
   panes "$(pane w1:p2 '' claude)" "$(pane w1:p3)"
-  HERDR_ACTIVE_PANE_ID=w1:p3 run "$CMD" toggle
-  [ "$status" -eq 0 ]
-  [ -f "$HERDR_PROGRESS_FLOW/toggle/s1" ]
-  ! grep -q "pane split" "$TEST_TMPDIR/calls"
-}
-
-@test "toggle: Claude 以外の agent のタブでは、その右に約 16 桁で開く" {
-  panes "$(pane w1:p2 '' codex)" "$(pane w1:p3)"
   HERDR_ACTIVE_PANE_ID=w1:p3 run "$CMD" toggle
   [ "$status" -eq 0 ]
   # 140 columns: the Claude pane keeps 1 - 17/140 of it.
@@ -105,7 +97,7 @@ sys.stdout.write(out.decode())' "$CMD"
   mkdir -p "$HERDR_PROGRESS_FLOW"
   printf '55' > "$HERDR_PROGRESS_FLOW/width"
   rm "$TEST_TMPDIR/calls"
-  panes "$(pane w1:p2 '' codex)"
+  panes "$(pane w1:p2 '' claude)"
   HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" toggle
   # 140 columns: the Claude pane keeps 1 - 56/140 of it.
   grep -qxF "pane split w1:p2 --direction right --ratio 0.6000 --no-focus" "$TEST_TMPDIR/calls"
