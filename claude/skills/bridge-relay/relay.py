@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""session-bridge でやり取りする 2 つのセッション（herdr のペイン）を見張り、届いていない
+メッセージを相手のペインで開かせる。人の判断が要る・往復が終わった・一定時間たった、の
+いずれかで 1 行の JSON を出して終わる（呼んだ Claude がそれを報告し、また起動する）。
+
+前提: herdr 0.x の `pane get` が result.pane.{cwd,agent_status,agent_session.value} を返す。
+Claude Code の会話ログは ~/.claude*/projects/*/<session id>.jsonl にある。
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+BRIDGE = os.path.expanduser("~/.local/state/session-bridge")
+STATE_DIR = os.path.expanduser("~/.local/state/bridge-relay")
+READY = {"idle", "done"}
+
+
+def sh(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, text=True, check=True).stdout
+
+
+def pane(pid: str) -> dict:
+    p = json.loads(sh("herdr", "pane", "get", pid))["result"]["pane"]
+    sess = (p.get("agent_session") or {}).get("value")
+    log = None
+    if sess:
+        hits = sorted(glob.glob(os.path.expanduser(f"~/.claude*/projects/*/{sess}.jsonl")),
+                      key=os.path.getmtime)
+        log = hits[-1] if hits else None
+    return {"id": pid, "cwd": p.get("cwd", ""), "status": p.get("agent_status", "unknown"), "log": log}
+
+
+def read_log(path: str | None) -> list[dict]:
+    if not path:
+        return []
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+def last_text(entries: list[dict]) -> str:
+    for d in reversed(entries):
+        if d.get("type") != "assistant":
+            continue
+        for x in (d.get("message") or {}).get("content") or []:
+            if isinstance(x, dict) and x.get("type") == "text" and x["text"].strip():
+                lines = [l.strip(" `") for l in x["text"].splitlines() if l.strip()]
+                return " / ".join(lines[:3])[:300]
+    return ""
+
+
+def pending_question(entries: list[dict]) -> str | None:
+    """最後の AskUserQuestion に答えが付いていなければ、その質問文を返す。"""
+    answered: set[str] = set()
+    for d in reversed(entries):
+        content = (d.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for x in content:
+            if not isinstance(x, dict):
+                continue
+            if x.get("type") == "tool_result":
+                answered.add(x.get("tool_use_id"))
+            if x.get("type") == "tool_use" and x.get("name") == "AskUserQuestion":
+                if x.get("id") in answered:
+                    return None
+                qs = x.get("input", {}).get("questions") or [{}]
+                return qs[0].get("question", "（質問）")
+    return None
+
+
+def belongs(pane_cwd: str, repo: str) -> bool:
+    a, b = os.path.realpath(pane_cwd), os.path.realpath(repo)
+    return a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
+
+
+def messages(thread: str | None) -> list[dict]:
+    out = []
+    for meta_path in glob.glob(os.path.join(BRIDGE, "*", "meta.json")):
+        try:
+            m = json.load(open(meta_path, encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        m["slug"] = os.path.basename(os.path.dirname(meta_path))
+        m.setdefault("thread_id", m["slug"])
+        if thread is None or m["thread_id"] == thread:
+            out.append(m)
+    return sorted(out, key=lambda m: m.get("created_at", ""))
+
+
+def opened(entries: list[dict], slug: str) -> bool:
+    return any(slug in json.dumps((d.get("message") or {}).get("content"), ensure_ascii=False)
+               for d in entries if d.get("type") == "user")
+
+
+def deliver(p: dict, slug: str) -> None:
+    sh("herdr", "pane", "send-text", p["id"], f"/session-bridge open {slug}")
+    time.sleep(1)
+    sh("herdr", "pane", "send-keys", p["id"], "Enter")
+
+
+def snapshot(panes: list[dict], logs: dict) -> list[dict]:
+    return [{"pane": p["id"], "repo": os.path.basename(p["cwd"]), "status": p["status"],
+             "question": pending_question(logs[p["id"]]), "last": last_text(logs[p["id"]])}
+            for p in panes]
+
+
+def tick(args, state: dict) -> dict | None:
+    panes = [pane(a) for a in args.panes]
+    logs = {p["id"]: read_log(p["log"]) for p in panes}
+    msgs = [m for m in messages(args.thread)
+            if any(belongs(p["cwd"], m.get("origin_repo", "")) for p in panes)]
+    if not msgs:
+        return {"event": "no_thread", "panes": snapshot(panes, logs)}
+    thread = msgs[-1]["thread_id"]
+    msgs = [m for m in msgs if m["thread_id"] == thread]
+    state["thread"] = thread
+
+    relayed = []
+    for m in msgs:
+        if m["slug"] in state["delivered"]:
+            continue
+        targets = [p for p in panes if not belongs(p["cwd"], m.get("origin_repo", ""))]
+        if len(targets) != 1:
+            continue
+        t = targets[0]
+        if opened(logs[t["id"]], m["slug"]):
+            state["delivered"].append(m["slug"])
+            continue
+        if m is not msgs[-1]:
+            state["delivered"].append(m["slug"])  # 古い未読は飛ばし、最新だけ渡す
+            continue
+        if t["status"] not in READY or pending_question(logs[t["id"]]):
+            continue
+        deliver(t, m["slug"])
+        state["delivered"].append(m["slug"])
+        relayed.append({"slug": m["slug"], "to": t["id"], "topic": m.get("topic", "")})
+    if relayed:
+        return {"event": "relayed", "thread": thread, "relayed": relayed, "panes": snapshot(panes, logs)}
+
+    snap = snapshot(panes, logs)
+    asking = [s for s in snap if s["question"] and s["pane"] not in state["asked"]]
+    if asking:
+        state["asked"] += [s["pane"] for s in asking]
+        return {"event": "question", "thread": thread, "panes": snap}
+    state["asked"] = [s["pane"] for s in snap if s["question"]]
+
+    last = msgs[-1]
+    if (not last.get("expects_reply") and all(p["status"] in READY for p in panes)
+            and not any(s["question"] for s in snap)):
+        return {"event": "finished", "thread": thread, "last_topic": last.get("topic"), "panes": snap}
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("panes", nargs=2, help="herdr のペイン id を 2 つ")
+    ap.add_argument("--thread", help="session-bridge の thread_id（省略時は 2 つのリポジトリの最新）")
+    ap.add_argument("--interval", type=int, default=20, help="見張る間隔（秒、5〜600）")
+    ap.add_argument("--heartbeat", type=int, default=900, help="何も起きなくても報告する間隔（秒、60〜3600）")
+    ap.add_argument("--once", action="store_true", help="1 回だけ見て、状態を出して終わる")
+    args = ap.parse_args()
+    if not 5 <= args.interval <= 600 or not 60 <= args.heartbeat <= 3600:
+        ap.error("--interval は 5〜600、--heartbeat は 60〜3600")
+    if args.panes[0] == args.panes[1]:
+        ap.error("同じペインを 2 つ渡している")
+
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    key = "_".join(sorted(a.replace(":", "-") for a in args.panes))
+    state_path = os.path.join(STATE_DIR, f"{key}.json")
+    try:
+        state = json.load(open(state_path, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    state.setdefault("delivered", [])
+    state.setdefault("asked", [])
+
+    start = time.time()
+    try:
+        while True:
+            ev = tick(args, state)
+            if ev is None and (args.once or time.time() - start >= args.heartbeat):
+                panes = [pane(a) for a in args.panes]
+                ev = {"event": "status" if args.once else "heartbeat", "thread": state.get("thread"),
+                      "panes": snapshot(panes, {p["id"]: read_log(p["log"]) for p in panes})}
+            if ev:
+                print(json.dumps(ev, ensure_ascii=False, indent=1))
+                return 0
+            time.sleep(args.interval)
+    finally:
+        if not args.once:  # 状態を見るだけの呼び出しで「報告済み」を残さない
+            json.dump(state, open(state_path, "w", encoding="utf-8"), ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
