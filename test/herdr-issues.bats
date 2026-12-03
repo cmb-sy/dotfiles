@@ -1818,3 +1818,14 @@ for r in json.load(sys.stdin):
   states | grep -q '^|#2419|【相手待ち】|'
   states | grep -q '^|#2420|【あなた待ち】|.*許可待ち'
 }
+
+@test "dxp の行は、タブがどのワークスペースにあっても dxp の見出しの下にまとめる" {
+  dxp_repo
+  dxp_status "$NOW" '"2418": {"label": "相手待ち"}, "2430": {"label": "未着手"}'
+  state "$(ws w1 dxp),$(ws w9 obsidian)" "$(tab w9:t1 2418),$(tab w1:t1 2430)" "$(ag w9:t1 idle s1),$(ag w1:t1 idle s2)"
+  log_at s1 60; log_at s2 120
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  ! printf '%s\n' "$output" | grep -qx ' *obsidian'
+  [ "$(printf '%s\n' "$output" | sed -n '/^ *dxp$/,/^$/p' | grep -c '#24')" -eq 2 ]
+}

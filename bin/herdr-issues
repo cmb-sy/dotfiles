@@ -872,8 +872,12 @@ def build(t, me):
     # An issue handed over to someone else leaves the dxp section, tab or not.
     rows = [r for r in rows if not (r["dxp"] and r["number"] in status["handed"])]
     have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
-    home = next((r["ws"] for r in rows if r["dxp"]), None) \
-        or next((w for w, repo in mapped.items() if repo == DXP_REPO), DXP_REPO.split("/")[1])
+    home = next((w for w, repo in mapped.items() if repo == DXP_REPO), None) \
+        or next((r["ws"] for r in rows if r["dxp"]), None) or DXP_REPO.split("/")[1]
+    # Every dxp row sits under one heading, whichever workspace holds its tab.
+    for r in rows:
+        if r["dxp"]:
+            r["ws"] = home
     rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
               "ws": home, "status": "", "number": n, "repo": DXP_REPO, "origin": DXP_REPO, "dxp": True, "agents": [],
               "count": 0} for n in sorted(sync) if n not in have and n not in status["handed"]]
