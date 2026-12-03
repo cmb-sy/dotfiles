@@ -103,6 +103,15 @@ def opened(entries: list[dict], slug: str) -> bool:
                for d in entries if d.get("type") == "user")
 
 
+def tool_result(entries: list[dict], tool_use_id: str) -> str:
+    for d in reversed(entries):
+        c = (d.get("message") or {}).get("content")
+        for x in c if isinstance(c, list) else []:
+            if isinstance(x, dict) and x.get("type") == "tool_result" and x.get("tool_use_id") == tool_use_id:
+                return json.dumps(x.get("content"), ensure_ascii=False)
+    return ""
+
+
 def answer(pid: str, choice: int | None, text: str | None) -> dict:
     """止まっている AskUserQuestion に、選択肢の番号（1 始まり）か自由記述で答える。
     1 問・単一選択の質問だけを扱う。答えが会話ログに載ったかで確かめる。"""
@@ -116,8 +125,8 @@ def answer(pid: str, choice: int | None, text: str | None) -> dict:
     n = len(qs[0].get("options") or [])
     if text is None and not (choice and 1 <= choice <= n):
         return {"ok": False, "reason": f"番号は 1〜{n}"}
-    # 選択肢の下に「Type something」（n+1 番目）が並ぶ。先頭へ戻してから下へ動かす
-    sh("herdr", "pane", "send-keys", p["id"], *(["Up"] * (n + 2)))
+    # 出たばかりの質問はカーソルが 1 番目にある。Up は一周して最下段（Chat about this）に行くので使わない。
+    # 選択肢の下に「Type something」（n+1 番目）が並ぶ
     steps = (choice - 1) if text is None else n
     if steps:
         sh("herdr", "pane", "send-keys", p["id"], *(["Down"] * steps))
@@ -128,7 +137,11 @@ def answer(pid: str, choice: int | None, text: str | None) -> dict:
     sh("herdr", "pane", "send-keys", p["id"], "Enter")
     for _ in range(20):
         time.sleep(1)
-        if pending_question(read_log(p["log"])) is None:
+        entries = read_log(p["log"])
+        if pending_question(entries) is None:
+            res = tool_result(entries, q["tool_use_id"])
+            if "doesn't want to proceed" in res or "rejected" in res:
+                return {"ok": False, "reason": "質問が取り消された（選択肢でない操作が入った）。文で答えを送り直す", "result": res[:200]}
             return {"ok": True, "pane": pid, "answered": text if text is not None else qs[0]["options"][choice - 1]["label"]}
     return {"ok": False, "reason": "入力したが、会話ログに答えが載らない。ペインの画面を確かめる"}
 
