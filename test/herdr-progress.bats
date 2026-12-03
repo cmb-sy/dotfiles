@@ -112,3 +112,32 @@ sys.stdout.write(out.decode())' "$CMD"
   printf '%s' "$output" | grep -qF $'\e[1;32m○ idle'
   [ "$(printf '%s\n' "$plain" | grep -c -e 流れ -e 依頼)" -eq 0 ]
 }
+
+flow_py() {  # flow_py <python expression over m> — runs against the script's functions
+  python3 -I -c "
+import sys, types
+src = open(sys.argv[1], encoding='utf-8').read().replace('if __name__ == \"__main__\":', 'if False:')
+m = types.ModuleType('hp'); exec(compile(src, 'hp', 'exec'), m.__dict__)
+print($1)" "$CMD"
+}
+
+@test "panel: 会話が書いた流れを、済は薄く・今は黄の太字で、↓ でつないで折り返して出す" {
+  export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow-root"
+  mkdir -p "$HERDR_PROGRESS_FLOW/flow"
+  printf '%s' '{"title":"","steps":[{"state":"done","text":"一二三四五六七八九十"},{"state":"now","text":"今の段"},{"state":"next","text":"次"}]}' \
+    > "$HERDR_PROGRESS_FLOW/flow/s-1.json"
+  run flow_py "'\n'.join(m.flow_rows(m.read_flow('s-1'), 12))"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ここまでの流れ"* ]]
+  [[ "$output" == *$'\e[90m[済] 一二三四\e[0m'* ]]
+  [[ "$output" == *$'\e[1;33m[今] 今の段\e[0m'* ]]
+  [[ "$output" == *"↓"* ]]
+}
+
+@test "panel: 流れのファイルが無い・壊れている・id に / を含むときは何も足さない" {
+  export HERDR_PROGRESS_FLOW="$TEST_TMPDIR/flow-root"
+  mkdir -p "$HERDR_PROGRESS_FLOW/flow"
+  printf '{bad' > "$HERDR_PROGRESS_FLOW/flow/s-2.json"
+  run flow_py "[m.read_flow('none'), m.read_flow('s-2'), m.read_flow('../s-2'), m.flow_rows(None, 10)]"
+  [ "$output" = "[None, None, None, []]" ]
+}

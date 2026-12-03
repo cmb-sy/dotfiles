@@ -16,8 +16,13 @@ Overrides: HERDR_BIN, HERDR_ACTIVE_PANE_ID / HERDR_PANE_ID (the pane the key
 or command came from), HERDR_PROGRESS_SELF (the command a new pane runs;
 default this file), HERDR_PROGRESS_FLOW (where the chosen width is kept;
 default ~/.cache/herdr-progress).
+
+Below the state the panel shows the flow of the latest instruction, which the
+Claude session writes (the progress mod's flow tool) to
+<HERDR_PROGRESS_FLOW>/flow/<session id>.json as {"title", "steps": [{"state":
+done|now|next, "text"}]}; the session id is the one herdr reports for the pane.
 """
-import json, os, select, subprocess, sys, termios, time, tty
+import json, os, select, subprocess, sys, termios, time, tty, unicodedata
 
 HERDR = os.environ.get("HERDR_BIN") or "herdr"
 HOME = os.path.expanduser("~")
@@ -152,6 +157,58 @@ def toggle():
 
 # --- drawing --------------------------------------------------------------------
 
+FLOW_DIR = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
+                        os.path.join(HOME, ".cache", "herdr-progress"), "flow")
+FLOW_MARK = {"done": "[済]", "now": "[今]", "next": "[次]"}
+FLOW_STYLE = {"done": DIM, "now": "1;33", "next": "97"}
+
+
+def read_flow(session):
+    # The flow the session last wrote, or None when there is none or it is broken.
+    if not session or not all(c.isalnum() or c == "-" for c in session):
+        return None
+    try:
+        with open(os.path.join(FLOW_DIR, session + ".json"), encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    steps = [s for s in (v.get("steps") if isinstance(v, dict) else None) or []
+             if isinstance(s, dict) and s.get("state") in FLOW_MARK and text(s.get("text"))]
+    return {"title": text(v.get("title")), "steps": steps} if steps else None
+
+
+def cells(ch):
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else (0 if unicodedata.combining(ch) else 1)
+
+
+def wrap(line, width):
+    # Fold by display columns (a CJK character takes two), never mid-character.
+    width = max(width, 4)
+    out, cur, used = [], "", 0
+    for ch in "".join(c for c in line if c >= " "):
+        w = cells(ch)
+        if used + w > width and cur:
+            out.append(cur)
+            cur, used = "", 0
+        cur += ch
+        used += w
+    return out + [cur] if cur else out or [""]
+
+
+def flow_rows(flow, width):
+    if not flow:
+        return []
+    rows = [""]
+    for r in wrap(flow["title"] or "ここまでの流れ", width):
+        rows.append("\x1b[%sm%s\x1b[0m" % (TITLE, r))
+    for i, s in enumerate(flow["steps"]):
+        if i:
+            rows.append("\x1b[%sm  ↓\x1b[0m" % DIM)
+        for r in wrap("%s %s" % (FLOW_MARK[s["state"]], text(s["text"])), width):
+            rows.append("\x1b[%sm%s\x1b[0m" % (FLOW_STYLE[s["state"]], r))
+    return rows
+
+
 STATE_STYLE = {"idle": "1;32", "working": "1;33", "blocked": "1;31"}
 STATE_MARK = {"idle": "○", "working": "●", "blocked": "!"}
 
@@ -183,16 +240,20 @@ def panel(pid):
     try:
         tty.setraw(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l")
-        state, due, last = "", 0.0, None
+        state, session, flow, due, last = "", "", None, 0.0, None
         while True:
             if time.time() >= due:
                 try:
-                    state = text((herdr("pane", "get", pid).get("pane") or {}).get("agent_status"))
+                    pane = herdr("pane", "get", pid).get("pane") or {}
                 except HerdrError:
-                    state = ""
+                    pane = {}
+                state = text(pane.get("agent_status"))
+                session = text((pane.get("agent_session") or {}).get("value"))
+                flow = read_flow(session)
                 due = time.time() + REFRESH
             size = os.get_terminal_size()
-            frame = edged(body(state, int(time.time() * 10)), size.columns, size.lines)
+            rows = body(state, int(time.time() * 10)) + flow_rows(flow, size.columns - 3)
+            frame = edged(rows, size.columns, size.lines)
             if frame != last:
                 sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
                 sys.stdout.flush()
