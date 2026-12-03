@@ -60,8 +60,8 @@ def last_text(entries: list[dict]) -> str:
     return ""
 
 
-def pending_question(entries: list[dict]) -> str | None:
-    """最後の AskUserQuestion に答えが付いていなければ、その質問文を返す。"""
+def pending_question(entries: list[dict]) -> dict | None:
+    """最後の AskUserQuestion に答えが付いていなければ、その入力（questions）を返す。"""
     answered: set[str] = set()
     for d in reversed(entries):
         content = (d.get("message") or {}).get("content")
@@ -75,8 +75,7 @@ def pending_question(entries: list[dict]) -> str | None:
             if x.get("type") == "tool_use" and x.get("name") == "AskUserQuestion":
                 if x.get("id") in answered:
                     return None
-                qs = x.get("input", {}).get("questions") or [{}]
-                return qs[0].get("question", "（質問）")
+                return {"tool_use_id": x.get("id"), "questions": x.get("input", {}).get("questions") or []}
     return None
 
 
@@ -102,6 +101,36 @@ def messages(thread: str | None) -> list[dict]:
 def opened(entries: list[dict], slug: str) -> bool:
     return any(slug in json.dumps((d.get("message") or {}).get("content"), ensure_ascii=False)
                for d in entries if d.get("type") == "user")
+
+
+def answer(pid: str, choice: int | None, text: str | None) -> dict:
+    """止まっている AskUserQuestion に、選択肢の番号（1 始まり）か自由記述で答える。
+    1 問・単一選択の質問だけを扱う。答えが会話ログに載ったかで確かめる。"""
+    p = pane(pid)
+    q = pending_question(read_log(p["log"]))
+    if not q:
+        return {"ok": False, "reason": "このペインに答え待ちの質問がない"}
+    qs = q["questions"]
+    if len(qs) != 1 or qs[0].get("multiSelect"):
+        return {"ok": False, "reason": "複数の質問か複数選択なので、そのペインで直接答えてほしい"}
+    n = len(qs[0].get("options") or [])
+    if text is None and not (choice and 1 <= choice <= n):
+        return {"ok": False, "reason": f"番号は 1〜{n}"}
+    # 選択肢の下に「Type something」（n+1 番目）が並ぶ。先頭へ戻してから下へ動かす
+    sh("herdr", "pane", "send-keys", p["id"], *(["Up"] * (n + 2)))
+    steps = (choice - 1) if text is None else n
+    if steps:
+        sh("herdr", "pane", "send-keys", p["id"], *(["Down"] * steps))
+    time.sleep(0.5)
+    if text is not None:
+        sh("herdr", "pane", "send-text", p["id"], text)
+        time.sleep(0.5)
+    sh("herdr", "pane", "send-keys", p["id"], "Enter")
+    for _ in range(20):
+        time.sleep(1)
+        if pending_question(read_log(p["log"])) is None:
+            return {"ok": True, "pane": pid, "answered": text if text is not None else qs[0]["options"][choice - 1]["label"]}
+    return {"ok": False, "reason": "入力したが、会話ログに答えが載らない。ペインの画面を確かめる"}
 
 
 def deliver(p: dict, slug: str) -> None:
@@ -170,7 +199,19 @@ def main() -> int:
     ap.add_argument("--interval", type=int, default=20, help="見張る間隔（秒、5〜600）")
     ap.add_argument("--heartbeat", type=int, default=900, help="何も起きなくても報告する間隔（秒、60〜3600）")
     ap.add_argument("--once", action="store_true", help="1 回だけ見て、状態を出して終わる")
+    ap.add_argument("--answer", metavar="PANE", help="このペインの質問に答える（--choice か --text と使う）")
+    ap.add_argument("--choice", type=int, help="選択肢の番号（1 始まり）")
+    ap.add_argument("--text", help="選択肢に無い答え（自由記述）")
     args = ap.parse_args()
+    if args.answer:
+        if args.answer not in args.panes:
+            ap.error("--answer のペインは見張っている 2 つのどちらか")
+        if (args.choice is None) == (args.text is None):
+            ap.error("--choice と --text のどちらか 1 つ")
+        if args.text is not None and not args.text.strip():
+            ap.error("--text が空")
+        print(json.dumps(answer(args.answer, args.choice, args.text), ensure_ascii=False))
+        return 0
     if not 5 <= args.interval <= 600 or not 60 <= args.heartbeat <= 3600:
         ap.error("--interval は 5〜600、--heartbeat は 60〜3600")
     if args.panes[0] == args.panes[1]:
