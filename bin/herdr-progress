@@ -2,9 +2,11 @@
 """The time and the Claude agent's state (idle, working, blocked), in a
 narrow pane on the right of the Claude pane.
 
-  herdr-progress toggle        open the pane beside the Claude pane of the tab
-                               the key was pressed in, or close it when that
-                               tab has one (Cmd+Ctrl+Right)
+  herdr-progress toggle        in a Claude tab, ask the session's progress mod
+                               to open or close its pane (a file under
+                               <HERDR_PROGRESS_FLOW>/toggle/<session id>);
+                               elsewhere open this pane beside the agent pane,
+                               or close it when the tab has one (Cmd+Ctrl+Right)
   herdr-progress wider | narrower
                                widen or narrow this tab's pane (Cmd+Ctrl+
                                Shift+Left/Right); the next open uses that width
@@ -73,6 +75,9 @@ def pane_width(pid):
 # The width the user last chose with wider / narrower, kept for the next open.
 WIDTH_FILE = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
                           os.path.join(HOME, ".cache", "herdr-progress"), "width")
+# Where toggle leaves the file a Claude session's progress mod watches.
+TOGGLE_DIR = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
+                          os.path.join(HOME, ".cache", "herdr-progress"), "toggle")
 # One press of wider / narrower, as a share of the tab's width.
 STEP = "0.02"
 
@@ -137,6 +142,18 @@ def toggle():
         target = next((p for p in panes if p.get("agent")), None)
         if target is None:
             return 0
+        # A Claude session with the progress mod draws the pane itself, inside
+        # Claude: leave it a file named after the session, which the mod sees
+        # and answers by opening or closing its pane.
+        session = ""
+        if text(target.get("agent")) == "claude":
+            got = herdr("pane", "get", text(target.get("pane_id"))).get("pane") or {}
+            session = text((got.get("agent_session") or {}).get("value"))
+        if session and session and all(c.isalnum() or c == "-" for c in session):
+            os.makedirs(TOGGLE_DIR, exist_ok=True)
+            with open(os.path.join(TOGGLE_DIR, session), "w", encoding="utf-8") as f:
+                f.write(str(int(time.time())))
+            return 0
         pid = text(target.get("pane_id"))
         total = pane_width(pid)
         # herdr gives the new pane the rest of the split pane's width.
@@ -149,7 +166,7 @@ def toggle():
         herdr("pane", "rename", new, LABEL)
         self = (os.environ.get("HERDR_PROGRESS_SELF") or os.path.abspath(__file__)).replace("'", "")
         herdr("pane", "run", new, "exec '%s' panel '%s'" % (self, pid.replace("'", "")))
-    except HerdrError as e:
+    except (HerdrError, OSError) as e:
         print("herdr-progress: %s" % e, file=sys.stderr)
         return 1
     return 0
