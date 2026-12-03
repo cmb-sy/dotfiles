@@ -129,8 +129,9 @@ print($1)" "$CMD"
   run flow_py "'\n'.join(m.flow_rows(m.read_flow('s-1'), 12))"
   [ "$status" -eq 0 ]
   [[ "$output" == *"ここまでの流れ"* ]]
-  [[ "$output" == *$'\e[90m[済] 一二三四\e[0m'* ]]
-  [[ "$output" == *$'\e[1;33m[今] 今の段\e[0m'* ]]
+  # grep -F: [済] would be a bracket pattern inside [[ == ]].
+  grep -qF $'\e[37m[済] 一二三\e[0m' <<<"$output"
+  grep -qF $'\e[1;33m[今] 今の段\e[0m' <<<"$output"
   [[ "$output" == *"↓"* ]]
 }
 

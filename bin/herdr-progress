@@ -160,7 +160,7 @@ def toggle():
 FLOW_DIR = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
                         os.path.join(HOME, ".cache", "herdr-progress"), "flow")
 FLOW_MARK = {"done": "[済]", "now": "[今]", "next": "[次]"}
-FLOW_STYLE = {"done": DIM, "now": "1;33", "next": "97"}
+FLOW_STYLE = {"done": "37", "now": "1;33", "next": "97"}
 
 
 def read_flow(session):
@@ -203,7 +203,7 @@ def flow_rows(flow, width):
         rows.append("\x1b[%sm%s\x1b[0m" % (TITLE, r))
     for i, s in enumerate(flow["steps"]):
         if i:
-            rows.append("\x1b[%sm  ↓\x1b[0m" % DIM)
+            rows.append("\x1b[37m  ↓\x1b[0m")
         for r in wrap("%s %s" % (FLOW_MARK[s["state"]], text(s["text"])), width):
             rows.append("\x1b[%sm%s\x1b[0m" % (FLOW_STYLE[s["state"]], r))
     return rows
@@ -224,11 +224,17 @@ def body(state, tick):
     return rows
 
 
+# The pane's ground: a grey a step lighter than the conversation's, kept under
+# every row (each reset restores it, and the erase to the line end paints it).
+BG = "48;5;235"
+
+
 def edged(rows, cols, height):
     # One line down the left edge, parting the pane from the conversation.
-    edge = "\x1b[%sm│\x1b[0m " % DIM
+    edge = "\x1b[%s;%sm│\x1b[0m " % (BG, DIM)
     rows = rows[:height] + [""] * max(height - len(rows), 0)
-    return [edge + r for r in rows]
+    ground = "\x1b[0;%sm" % BG
+    return [ground + (edge + r).replace("\x1b[0m", ground) for r in rows]
 
 
 def panel(pid):
