@@ -302,6 +302,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "python3 \"${HOME}/.claude/hooks/japanese-reply-guard.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "\"${HOME}/.claude/hooks/stop.sh\"",
             "timeout": 30,
             "async": true
@@ -406,5 +411,6 @@
   "switchModelsOnFlag": true,
   "autoScrollEnabled": false,
   "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true
+  "agentPushNotifEnabled": true,
+  "language": "japanese"
 }
