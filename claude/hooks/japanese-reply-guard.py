@@ -40,15 +40,46 @@ def is_english(text):
     return en >= 40 and ja < en
 
 
+MAX_CONSECUTIVE_BLOCKS = 2
+
+
+def _counter_path(session_id):
+    import os
+    import tempfile
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", session_id or "nosession")[:80]
+    return os.path.join(tempfile.gettempdir(), f"ja-guard-{safe}.count")
+
+
+def _read_count(path):
+    try:
+        return int(open(path).read().strip() or 0)
+    except Exception:
+        return 0
+
+
 def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    if data.get("stop_hook_active"):
-        return 0
+    # stop_hook_active でも確かめる (block の後に続いた応答が英語のまま通った)。
+    # 無限に止めないよう、同じセッションで続けて止めるのは MAX_CONSECUTIVE_BLOCKS 回まで
+    counter = _counter_path(data.get("session_id"))
     text = last_assistant_text(data.get("transcript_path") or "")
-    if text and is_english(text):
+    if not (text and is_english(text)):
+        try:
+            open(counter, "w").write("0")
+        except Exception:
+            pass
+        return 0
+    n = _read_count(counter)
+    if n >= MAX_CONSECUTIVE_BLOCKS:
+        return 0
+    try:
+        open(counter, "w").write(str(n + 1))
+    except Exception:
+        pass
+    if True:
         print(json.dumps({
             "decision": "block",
             "reason": "応答が英語になっている。ユーザーへの応答は日本語で書く決まり（~/.claude/CLAUDE.md「言語」）。直前の応答を、同じ内容のまま日本語で書き直す（識別子・コマンドは原文のまま）。",
