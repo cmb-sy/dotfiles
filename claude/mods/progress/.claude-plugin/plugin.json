@@ -1,0 +1,1 @@
+{ "name": "progress", "version": "0.1.0", "description": "最新の指示に対する進み具合を、右のペインに [済]/[今]/[次] の流れで出す", "types": "./types/index.d.ts" }

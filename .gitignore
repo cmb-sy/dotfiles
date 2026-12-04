@@ -38,3 +38,5 @@ claude/skills/pptx-dev/scripts/uv.lock
 
 # python bytecode cache, written when a test imports a helper module
 __pycache__/
+claude/mods/*/tsconfig.json
+claude/mods/*/.claude-plugin/types/

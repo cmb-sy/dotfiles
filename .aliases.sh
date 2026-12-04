@@ -124,6 +124,12 @@ _claude_build_default_flags() {
   local model="$1"
   _claude_default_flags=(--effort low)
   [ -n "$model" ] && _claude_default_flags+=(--model "$model")
+  # Every session loads the mods kept in claude/mods (the coloured report, the
+  # progress pane's flow tool); --plugin-dir also reloads one when it is saved.
+  local mod
+  for mod in "$HOME/dotfiles/claude/mods"/*/; do
+    [ -f "${mod}.claude-plugin/plugin.json" ] && _claude_default_flags+=(--plugin-dir "${mod%/}")
+  done
 }
 
 # Run `claude` scoped to one account's long-lived token, if one has been set
