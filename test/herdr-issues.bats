@@ -1873,3 +1873,18 @@ for r in json.load(sys.stdin):
   [ "$status" -eq 0 ]
   states | grep -q '^|#2442|【あなた待ち】|.*判断の依頼'
 }
+
+@test "取得で予期しない例外が出ても固まらずにその旨を出し、ファイルが直れば自分で読み直して戻る" {
+  repo ra o/a
+  state "$(ws w1 🤖dots)" "$(tab w1:t1 '#21 alpha')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  good="$CMD"
+  CMD="$TEST_TMPDIR/herdr-issues"
+  # A half-edited file: the fetch raises something build does not expect.
+  sed "s/^        rows, stale = build(t, me)\$/        raise NameError(\"since\")/" "$good" > "$CMD"
+  chmod +x "$CMD"
+  grep -qF 'raise NameError("since")' "$CMD"
+  run board 24 100 wait:NameError "exec:cp $good $CMD" wait:alpha key:q
+  [ "${lines[0]}" = "status=0" ]
+  no_missed
+}

@@ -1672,7 +1672,12 @@ def live():
 
         def fetcher():
             while True:
-                latest[0] = fetch_board(me)
+                # Any failure still wakes the loop: a dead fetcher would leave
+                # it waiting forever, past the file watch that reloads a fix.
+                try:
+                    latest[0] = fetch_board(me)
+                except Exception as e:
+                    latest[0] = (now(), [], 0, "%s: %s" % (type(e).__name__, e))
                 fresh.set()
                 # A closed tab asks for a fetch at once instead of on the timer.
                 wake.wait(REFRESH)
