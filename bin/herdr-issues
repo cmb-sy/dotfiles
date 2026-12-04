@@ -765,12 +765,15 @@ def read_status():
     if isinstance(written, bool) or not isinstance(written, (int, float)) \
             or not math.isfinite(written) or not isinstance(issues, dict):
         return None
-    out, titles, prs = {}, {}, {}
+    out, titles, prs, since = {}, {}, {}, {}
     for key, entry in issues.items():
         if not re.fullmatch(r"[0-9]+", key) or not isinstance(entry, dict) \
                 or entry.get("label") not in SYNC_TAGS or not isinstance(entry.get("detail", ""), str):
             continue
         out[int(key)] = (entry["label"], clean(entry.get("detail", "")))
+        # When the issue took its label; a Claude's ask after it beats the sync's 相手待ち.
+        if isinstance(entry.get("since"), int) and not isinstance(entry.get("since"), bool):
+            since[int(key)] = entry["since"]
         if isinstance(entry.get("title"), str) and clean(entry["title"]):
             titles[int(key)] = plain_title(clean(entry["title"]))
         # "PR なし" says nothing the empty column does not.
@@ -780,7 +783,7 @@ def read_status():
     handed = data.get("handed_over")
     handed = {int(n) for n in handed if (isinstance(n, int) and not isinstance(n, bool) and n > 0)
               or (isinstance(n, str) and re.fullmatch(r"[1-9][0-9]*", n))} if isinstance(handed, list) else set()
-    return {"written": written, "issues": out, "titles": titles, "prs": prs, "handed": handed}
+    return {"written": written, "issues": out, "titles": titles, "prs": prs, "handed": handed, "since": since}
 
 
 def build(t, me):
@@ -928,7 +931,7 @@ def build(t, me):
         if r["tab"] is None:
             # A row without a tab has no conversation: its issue's title is all it has.
             r["summary"] = titled.get(r["number"]) or fallback
-        r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync, status.get("written"))
+        r["tag"], r["detail"], r["pane"] = decide(r, inputs, sync, (status.get("since") or {}).get(r["number"], status.get("written")))
         if r["dxp"]:
             r.update(title=titled.get(r["number"]), pr=status["prs"].get(r["number"], ""),
                      note=status["note"])
