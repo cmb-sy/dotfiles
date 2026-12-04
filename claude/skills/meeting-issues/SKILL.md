@@ -43,7 +43,7 @@ Teams 会議の文字起こしから issue にするものを選び、github-iss
 
 1. 予定の URI を `mcp__claude_ai_Microsoft_365__read_resource` で読み、`meetingTranscriptUrl` を得る。無ければ「文字起こしなし」として次の会議へ
 2. 繰り返しの会議（`recurrence` か `seriesMasterId` がある）は、その回の開始・終了を `?start={iso}&end={iso}` で URL に付ける
-3. その URL を `read_resource` で読む。返りが大きすぎてファイルに保存されたときは、そのパスを次へ渡す。会話に収まったときは、返った JSON をスクラッチパッドのファイルに書いてから次へ渡す
+3. その URL を `read_resource` で読む。返りが大きすぎてファイルに保存されたときは、そのパスを次へ渡す。会話に収まったときも、返った JSON をスクラッチパッドのファイルに書いて次へ渡す（原文のまま候補を拾わない。必ず 4 を通す）
 4. `python3 ~/.claude/skills/meeting-issues/compact.py <ファイル>` で `HH:MM 話者: 発言` の形に縮め、それを読む。exit 2（空・読めない形）なら「文字起こしなし」として次の会議へ
 
 文字起こしの原文と縮めたものはスクラッチパッドにだけ置き、リポジトリや vault に書かない。
@@ -54,6 +54,9 @@ Teams 会議の文字起こしから issue にするものを選び、github-iss
 
 - 自分が引き受けた・頼まれた・持ち帰った項目を候補にする。話者が自分の表示名の発言と、自分の名前を呼んだ依頼を手がかりにする
 - 候補の一覧に他の人の名前を出さない。必要なら `***` に伏せる
+- 候補ごとに、関係する open issue を探して description に `関連: {repo}#{番号}` と添える（`gh search issues --owner Resily --state open --involves @me` を題と内容で照らす）
+- 選ばれた候補ごとに、作り始める前に `AskUserQuestion`（header: `作り方`）で扱いを聞く。関連する issue があれば選択肢は `既存に追記（タスクを足す）`・`既存を更新（本文・状況を書き換える）`・`既存のサブ issue にする`・`新しく作る`（推奨を先頭に）。関連が無ければ聞かずに新しく作る
+- 既存への追記・更新・サブ issue は github-issues の Step 3 の手順で行う
 - 出典行は `出典: {会議名} ({YYYY-MM-DD})`
 - GitHub への書き込みは github-issues の決まりどおり、1 件ずつ草案を見せて承認を得てから行う
 
