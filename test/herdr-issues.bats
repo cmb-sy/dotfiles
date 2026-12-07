@@ -1888,3 +1888,12 @@ for r in json.load(sys.stdin):
   [ "${lines[0]}" = "status=0" ]
   no_missed
 }
+
+@test "--jump: 一覧のスペースにほかのタブがあっても、一覧のタブへ移る" {
+  export FAKE_WS="$(board_ws "$(ws wB '📋 issue 一覧')")"
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"wB:p1","tab_id":"wB:t1"},{"pane_id":"wB:p9","tab_id":"wB:t2"}]}}'
+  export FAKE_PROC="$(board_proc herdr-issues)"
+  run "$CMD" --jump
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'workspace focus wB\ntab focus wB:t1')" ]
+}

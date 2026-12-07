@@ -1614,9 +1614,12 @@ def jump(script):
             wid = boards[0]
             panes = entries("panes", "pane", "list", "--workspace", wid)
             pane = text(panes[0].get("pane_id")) if panes else ""
+            # Other tabs may share the board's workspace; land on the board's own.
+            tab = text(panes[0].get("tab_id")) if panes else ""
             if pane and not running(pane):
                 herdr_call("pane", "run", pane, shlex.quote(script))
         else:
+            tab = ""
             made = herdr("workspace", "create", "--label", BOARD, "--no-focus")
             wid = text(made["workspace"]["workspace_id"])
             herdr_call("pane", "run", text(made["root_pane"]["pane_id"]), shlex.quote(script))
@@ -1625,6 +1628,8 @@ def jump(script):
         return 1
     move_first(wid)
     herdr_call("workspace", "focus", wid)
+    if tab:
+        herdr_call("tab", "focus", tab)
     return 0
 
 
