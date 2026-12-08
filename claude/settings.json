@@ -179,7 +179,7 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "opus",
+  "model": "fable",
   "hooks": {
     "Notification": [
       {
@@ -230,6 +230,11 @@
             "type": "command",
             "command": "if jq -r '.tool_input.command // empty' 2>/dev/null | grep -qE 'git commit'; then \"${HOME}/.claude/hooks/post-commit.sh\"; fi",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${HOME}/.claude/hooks/dxp-sync-after-gh.sh\"",
+            "timeout": 120
           }
         ]
       }
@@ -300,6 +305,11 @@
     "Stop": [
       {
         "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${HOME}/.claude/hooks/status-tag-guard.py\"",
+            "timeout": 10
+          },
           {
             "type": "command",
             "command": "python3 \"${HOME}/.claude/hooks/japanese-reply-guard.py\"",
@@ -390,6 +400,7 @@
       }
     }
   },
+  "language": "japanese",
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "low"
@@ -411,6 +422,5 @@
   "switchModelsOnFlag": true,
   "autoScrollEnabled": false,
   "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true,
-  "language": "japanese"
+  "agentPushNotifEnabled": true
 }
