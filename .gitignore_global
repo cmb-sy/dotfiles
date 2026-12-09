@@ -45,3 +45,6 @@ __pycache__/
 venv/
 
 **/.claude/settings.local.json
+
+# superpowers の設計書・計画書は手元だけに置き、push しない
+docs/superpowers/
