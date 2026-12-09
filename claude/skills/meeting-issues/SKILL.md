@@ -57,6 +57,7 @@ Teams 会議の文字起こしから issue にするものを選び、github-iss
 - AITF の issue は 3 段（プロジェクトIssue（theme ラベル）→ 目標Issue → 作業Issue）で、定義は AITF の wiki「タスク管理」（`https://github.com/Resily/AITF/wiki/タスク管理`）に従う。関係する issue を探すときは、その issue がどの段かを `labels`（theme）と `parent`（GraphQL の `parent`）で確かめ、詳細に段を書く。候補は原則として目標Issue の下の作業Issue（作業するリポジトリに置く）か、既存の作業Issue への追記にする。プロジェクトIssue に直接ぶら下げない。プロジェクトに合う目標Issue が無く、終わりの条件と期限を書けるなら、目標Issue（`Resily/AITF` に置く）を新しく作る案を出す。書けないなら、プロジェクトIssue の「やりたいこと」に 1 行足す案を出す。どのプロジェクトにも属さないものは「その他」（AITF#40）の直下に作業Issue として置く
 - 候補ごとに、関係する open issue を探して description に `関連: {repo}#{番号}` と添える（`gh search issues --owner Resily --state open --involves @me` を題と内容で照らす）
 - 選ばれた候補ごとに、作り始める前に扱いを聞く。関連する issue があれば、先にその issue の詳細を出す: 題・URL・状態・期間や担当（本文にあれば）・本文の要点（概要とやりたいことを表で）・いまの子 issue（`subIssues`）・この候補との関係を 1〜2 行。そのうえで、選択肢の UI は使わず、文で「既存に追記／既存を更新／既存のサブ issue にする／新しく作る」のどれにするかを、推奨と理由を添えて尋ね、答えを待つ。関連が無ければ聞かずに新しく作る
+- 新しく作る候補（関連が無いものと「新しく作る」を選ばれたもの）は、親の候補を表で 6 件以上出して選ばせる。open な theme（`gh issue list --repo Resily/AITF --label theme`）と goal（`--label goal`）、関係しそうなリポジトリの目標Issue をすべて洗い出し、列は「親の候補（番号・題・段）」「合う点」「合わない点」。推奨を 1 つ選び、先頭に置いて「（推奨）」と付ける。1〜3 件に絞って出さない
 - 既存への追記・更新・サブ issue は github-issues の Step 3 の手順で行う
 - 出典行は `出典: {会議名} ({YYYY-MM-DD})`
 - GitHub への書き込みは github-issues の決まりどおり、1 件ずつ草案を見せて承認を得てから行う
