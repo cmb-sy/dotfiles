@@ -44,13 +44,31 @@ teardown() {
 }
 
 @test "Handy prompt does not override the glossary's 一周 mapping" {
-  count=$(grep -c '一周' "$REPO_DIR/handy/ja_light_tidy.prompt.txt" || true)
+  # Examples may feed 一周 in, but no example output may keep it.
+  count=$(grep '^出力:' "$REPO_DIR/handy/ja_light_tidy.prompt.txt" | grep -c '一周' || true)
   [ "$count" -eq 0 ]
+  grep '^出力:' "$REPO_DIR/handy/ja_light_tidy.prompt.txt" | grep -qF 'issueにリンク'
   # 以上 is a common intended word (以上です); never teach rewriting it to 異常.
   count=$(grep -c '異常' "$REPO_DIR/handy/ja_light_tidy.prompt.txt" || true)
   [ "$count" -eq 0 ]
   grep -qF '「発声」→「発生」' "$REPO_DIR/handy/ja_light_tidy.prompt.txt"
   grep -qF '一周→issue' "$REPO_DIR/handy/glossary.txt"
+}
+
+@test "Handy settings script feeds the glossary's English terms to the ASR as custom words" {
+  home="$TEST_TMPDIR/home"
+  store="$home/Library/Application Support/com.pais.handy"
+  mkdir -p "$store"
+  printf '{"settings":{"custom_words":["stale"]}}\n' >"$store/settings_store.json"
+  HOME="$home" HANDY_APPLY_FORCE=1 python3 "$REPO_DIR/handy/apply-settings.py" --provider local --language ja
+  words=$(python3 -c 'import json,sys;print("\n".join(json.load(open(sys.argv[1]))["settings"]["custom_words"]))' "$store/settings_store.json")
+  # One entry per distinct term, so issue (mapped from several readings) appears once.
+  grep -qxF 'issue' <<<"$words"
+  grep -qxF 'Claude Code' <<<"$words"
+  [ "$(grep -cxF 'issue' <<<"$words")" -eq 1 ]
+  # Punctuation targets like ？ are not vocabulary, and stale entries are replaced.
+  [ "$(grep -cxF '？' <<<"$words")" -eq 0 ]
+  [ "$(grep -cxF 'stale' <<<"$words")" -eq 0 ]
 }
 
 @test "Handy settings script does not assume a whisper model" {

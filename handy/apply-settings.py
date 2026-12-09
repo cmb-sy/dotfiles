@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -61,6 +62,28 @@ def handy_running() -> bool:
                           capture_output=True).returncode == 0
 
 
+def glossary_entries() -> list[str]:
+    if not GLOSSARY_FILE.exists():
+        die(f"glossary file not found: {GLOSSARY_FILE}")
+    entries = [ln.strip() for ln in GLOSSARY_FILE.read_text(encoding="utf-8").splitlines()]
+    return [e for e in entries if e and not e.startswith("#")]
+
+
+def glossary_vocabulary() -> list[str]:
+    """Distinct right-hand terms that contain Latin letters, in file order.
+
+    Handy passes custom_words to vocabulary-capable ASR models (Qwen3-ASR) as context, so
+    the term comes out right before the post-processing LLM, which often ignores the glossary.
+    """
+    words: list[str] = []
+    for e in glossary_entries():
+        _, sep, right = e.partition("→")
+        right = right.strip()
+        if sep and re.search(r"[A-Za-z]", right) and right not in words:
+            words.append(right)
+    return words
+
+
 def load_glossary() -> str:
     """Read glossary.txt and join entries with the Japanese comma the prompt expects.
 
@@ -68,11 +91,7 @@ def load_glossary() -> str:
     preserved (it becomes the enumeration order inside the prompt). Returned string
     replaces GLOSSARY_MARKER in the prompt so the model still sees the terms inline.
     """
-    if not GLOSSARY_FILE.exists():
-        die(f"glossary file not found: {GLOSSARY_FILE}")
-    entries = [ln.strip() for ln in GLOSSARY_FILE.read_text(encoding="utf-8").splitlines()]
-    entries = [e for e in entries if e and not e.startswith("#")]
-    return "、".join(entries)
+    return "、".join(glossary_entries())
 
 
 def main() -> None:
@@ -133,6 +152,9 @@ def main() -> None:
         models["cerebras"] = model
         keys["cerebras"] = key
     s["selected_language"] = args.language
+
+    # 4. Bias the ASR toward the glossary's English terms.
+    s["custom_words"] = glossary_vocabulary()
 
     SETTINGS.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     pid = s["post_process_provider_id"]
