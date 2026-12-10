@@ -44,7 +44,7 @@ run_notify() {  # $1 = hook input
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/bash\nprintf "%%s\\n" "$2" >> "%s/osa"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/osascript"
   chmod +x "$BATS_TEST_TMPDIR/bin/osascript"
-  run env HOME="$FAKE_HOME" PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash "$SCRIPT" <<< "$1"
+  run env HOME="$FAKE_HOME" CLAUDE_NOTIFY_SOUND_FLAG="$BATS_TEST_TMPDIR/flag" PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash "$SCRIPT" <<< "$1"
   wait
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$BATS_TEST_TMPDIR/osa" ] && break; sleep 0.2; done
 }
@@ -63,4 +63,23 @@ run_notify() {  # $1 = hook input
 @test "引用符は通知の文を壊さない" {
   run_notify '{"cwd":"/x/a","last_assistant_message":"say \"hi\""}'
   grep -qF 'display notification "say \"hi\""' "$BATS_TEST_TMPDIR/osa"
+}
+
+@test "印のファイルがあれば、通知に音を付ける" {
+  : > "$BATS_TEST_TMPDIR/flag"
+  run_notify '{"cwd":"/x/a","last_assistant_message":"done"}'
+  grep -qF 'display notification "done" with title "Claude Code: a" sound name "Glass"' "$BATS_TEST_TMPDIR/osa"
+}
+
+@test "claude-notify-sound は押すたびに音のあり・なしを入れ替える" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/bash\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/osascript"
+  chmod +x "$BATS_TEST_TMPDIR/bin/osascript"
+  T="${BATS_TEST_DIRNAME}/../bin/claude-notify-sound"
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" CLAUDE_NOTIFY_SOUND_FLAG="$BATS_TEST_TMPDIR/s/flag" "$T"
+  [ "$output" = "on" ]
+  [ -e "$BATS_TEST_TMPDIR/s/flag" ]
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" CLAUDE_NOTIFY_SOUND_FLAG="$BATS_TEST_TMPDIR/s/flag" "$T"
+  [ "$output" = "off" ]
+  [ ! -e "$BATS_TEST_TMPDIR/s/flag" ]
 }

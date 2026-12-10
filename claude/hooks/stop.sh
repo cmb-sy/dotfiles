@@ -32,7 +32,10 @@ if [ -x "$JQ" ] && [ "${CLAUDE_DONE_NOTIFY:-1}" != 0 ]; then
   [ -n "$body" ] || body="応答が終わった"
   # osascript takes one AppleScript string, so quotes must be escaped.
   esc() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
-  osascript -e "display notification \"$(esc "$body")\" with title \"$(esc "$title")\"" \
+  # The sound is on while bin/claude-notify-sound's flag exists (Ctrl+Opt+S).
+  sound=""
+  [ -e "${CLAUDE_NOTIFY_SOUND_FLAG:-$HOME/.local/state/claude/notify-sound}" ] && sound=' sound name "Glass"'
+  osascript -e "display notification \"$(esc "$body")\" with title \"$(esc "$title")\"$sound" \
     >/dev/null 2>&1 </dev/null &
 fi
 

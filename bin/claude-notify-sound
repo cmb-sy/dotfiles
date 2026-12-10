@@ -1,0 +1,24 @@
+#!/bin/bash
+# Turn the sound of Claude's "reply finished" notice (claude/hooks/stop.sh) on
+# or off. The sound is on while the flag file exists; each run flips it and
+# says the new state in a notice (with the sound when it turns on).
+#
+#   claude-notify-sound
+#
+# Bound to Ctrl+Opt+S in karabiner/karabiner.json.
+# Overrides: CLAUDE_NOTIFY_SOUND_FLAG (default ~/.local/state/claude/notify-sound).
+
+set -euo pipefail
+
+flag="${CLAUDE_NOTIFY_SOUND_FLAG:-$HOME/.local/state/claude/notify-sound}"
+
+if [ -e "$flag" ]; then
+  rm -f "$flag"
+  osascript -e 'display notification "終わったときの通知は音なし" with title "Claude Code"' >/dev/null 2>&1 || true
+  echo off
+else
+  mkdir -p "$(dirname "$flag")"
+  : > "$flag"
+  osascript -e 'display notification "終わったときの通知に音を付ける" with title "Claude Code" sound name "Glass"' >/dev/null 2>&1 || true
+  echo on
+fi

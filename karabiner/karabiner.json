@@ -12,6 +12,19 @@
             "complex_modifications": {
                 "rules": [
                     {
+                        "description": "Ctrl+Opt+S → Claude の終わったときの通知の音を入れ替える (bin/claude-notify-sound)",
+                        "manipulators": [
+                            {
+                                "from": {
+                                    "key_code": "s",
+                                    "modifiers": { "mandatory": ["control", "option"] }
+                                },
+                                "to": [{ "shell_command": "$HOME/dotfiles/bin/claude-notify-sound" }],
+                                "type": "basic"
+                            }
+                        ]
+                    },
+                    {
                         "description": "F1 → voice-out (今フォーカスされているターミナル画面のテキストを再生/停止トグル)",
                         "manipulators": [
                             {
