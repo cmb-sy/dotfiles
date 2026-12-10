@@ -12,6 +12,20 @@
             "complex_modifications": {
                 "rules": [
                     {
+                        "description": "Chrome: Ctrl+Cmd+D でタブを閉じる（Cmd+W を送る）",
+                        "manipulators": [
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.google\\.Chrome$"] }],
+                                "from": {
+                                    "key_code": "d",
+                                    "modifiers": { "mandatory": ["control", "command"] }
+                                },
+                                "to": [{ "key_code": "w", "modifiers": ["command"] }],
+                                "type": "basic"
+                            }
+                        ]
+                    },
+                    {
                         "description": "Chrome: Cmd+Opt+Up/Down で矢印 8 回分スクロール（ページ送りでは動きすぎるため。Ghostty の Cmd+Opt+Up/Down と同じ手で読めるように）",
                         "manipulators": [
                             {
