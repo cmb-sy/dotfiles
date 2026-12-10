@@ -1,0 +1,77 @@
+#!/bin/bash
+# Keep the disk from filling up. Swap shares the disk's free space, so a few
+# minutes of memory pressure can take the last GBs and leave every program
+# unable to write (ENOSPC). Clean the package caches when free space drops
+# under the floor, or once the last cleanup is a week old; when cleaning still
+# leaves free space under the floor, send a macOS notice naming Docker's size
+# (Docker is never cleaned here: its volumes hold databases).
+#
+#   disk-guard
+#
+# Cleaners: uv cache prune, npm cache clean --force, pnpm store prune; a tool
+# not on PATH is skipped, a failing one is logged and the rest still run.
+#
+# Overrides: DISK_GUARD_MIN_GB (20), DISK_GUARD_EVERY_DAYS (7),
+# DISK_GUARD_STATE (~/.local/state/disk-guard/last, the last cleanup's epoch),
+# DISK_GUARD_NOW (epoch), DISK_GUARD_FREE_CMD (prints free GB; default df on
+# the data volume), DISK_GUARD_NOTIFY (gets the message; default osascript),
+# DISK_GUARD_DOCKER (Docker's disk image).
+# Run hourly by launchd via macos/local.disk-guard.plist.
+
+set -uo pipefail
+
+min="${DISK_GUARD_MIN_GB:-20}"
+every="${DISK_GUARD_EVERY_DAYS:-7}"
+state="${DISK_GUARD_STATE:-$HOME/.local/state/disk-guard/last}"
+now="${DISK_GUARD_NOW:-$(date +%s)}"
+docker_img="${DISK_GUARD_DOCKER:-$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw}"
+
+free_gb() {
+  if [ -n "${DISK_GUARD_FREE_CMD:-}" ]; then
+    "$DISK_GUARD_FREE_CMD"
+  else
+    df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }'
+  fi
+}
+
+notify() {
+  if [ -n "${DISK_GUARD_NOTIFY:-}" ]; then
+    "$DISK_GUARD_NOTIFY" "$1"
+  else
+    osascript -e "display notification \"$1\" with title \"ディスクの空きが少ない\"" >/dev/null 2>&1 || true
+  fi
+}
+
+before="$(free_gb)"
+case "$before" in
+  '' | *[!0-9]*) echo "disk-guard: 空きを読めない: '$before'" >&2; exit 1 ;;
+esac
+
+last=0
+[ -f "$state" ] && last="$(cat "$state")"
+case "$last" in '' | *[!0-9]*) last=0 ;; esac
+
+if [ "$before" -ge "$min" ] && [ $((now - last)) -le $((every * 86400)) ]; then
+  exit 0
+fi
+
+# launchd starts in /, where pnpm cannot write its temporary file.
+cd "$HOME" || exit 1
+stamp="$(date -r "$now" '+%Y-%m-%d %H:%M')"
+for cleaner in "uv cache prune" "npm cache clean --force" "pnpm store prune"; do
+  tool="${cleaner%% *}"
+  command -v "$tool" >/dev/null 2>&1 || continue
+  # shellcheck disable=SC2086 # the words are the command and its arguments
+  $cleaner >/dev/null 2>&1 </dev/null || echo "$stamp $tool: 失敗"
+done
+mkdir -p "$(dirname "$state")"
+echo "$now" > "$state"
+
+after="$(free_gb)"
+echo "$stamp 片付けた: ${before}GB → ${after}GB"
+case "$after" in '' | *[!0-9]*) exit 0 ;; esac
+if [ "$after" -lt "$min" ]; then
+  docker=""
+  [ -f "$docker_img" ] && docker="。Docker は $(du -sh "$docker_img" | cut -f1)"
+  notify "空きは ${after}GB。キャッシュを片付けても ${min}GB に届かない${docker}"
+fi

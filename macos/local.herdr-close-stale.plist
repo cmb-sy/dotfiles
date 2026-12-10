@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Closes herdr workspaces, and tabs, whose Claude sessions have been quiet for 7 days,
+  Closes herdr workspaces, and tabs, whose Claude sessions have been quiet for 5 days,
   once a day at 08:00 (a run missed while asleep happens on wake). See
   bin/herdr-close-stale for what is kept.
 
@@ -18,6 +18,8 @@
     <key>ProgramArguments</key>
     <array>
         <string>__DOTFILES__/bin/herdr-close-stale</string>
+        <string>--days</string>
+        <string>5</string>
     </array>
     <key>StartCalendarInterval</key>
     <dict>

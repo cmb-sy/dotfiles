@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Cleans the package caches when the data volume's free space drops under
+  20GB or the last cleanup is a week old, every hour; notifies when cleaning
+  is not enough. See bin/disk-guard.
+
+  The program path below is a placeholder; setup/install.zsh substitutes the
+  repo path into it at install time, so the repo can live anywhere.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.disk-guard</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__DOTFILES__/bin/disk-guard</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:__HOME__/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>3600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/disk-guard.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/disk-guard.log</string>
+</dict>
+</plist>

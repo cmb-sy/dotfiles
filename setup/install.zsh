@@ -180,9 +180,9 @@ fi
 # repo can live at any path. Skipped in CI: the runner has no Handy/Ghostty,
 # so the agents would only respawn and fail on a timer.
 #----------------------------------------------------------
-if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure-input-watch, discord-relay-flush, discord-relay-poll, herdr-close-stale, md-view-server)?"; then
+if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure-input-watch, discord-relay-flush, discord-relay-poll, herdr-close-stale, md-view-server, disk-guard)?"; then
   mkdir -p "$HOME/Library/LaunchAgents"
-  for name in local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server; do
+  for name in local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server local.disk-guard; do
     src="${REPO_DIR}/macos/${name}.plist"
     dest="$HOME/Library/LaunchAgents/${name}.plist"
     if [[ ! -f "${src}" ]]; then
@@ -193,7 +193,7 @@ if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure
     # back into the repo, and the redirect below truncates whatever it opens --
     # writing through that link would empty the source before sed reads it.
     rm -f "${dest}"
-    sed "s|__DOTFILES__|${REPO_DIR}|g" "${src}" > "${dest}"
+    sed -e "s|__DOTFILES__|${REPO_DIR}|g" -e "s|__HOME__|${HOME}|g" "${src}" > "${dest}"
     launchctl bootout "gui/$(id -u)/${name}" 2>/dev/null || true
     if launchctl bootstrap "gui/$(id -u)" "${dest}"; then
       util::info "LaunchAgent installed: ${name}"
