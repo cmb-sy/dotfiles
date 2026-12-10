@@ -12,6 +12,29 @@
             "complex_modifications": {
                 "rules": [
                     {
+                        "description": "Chrome: Cmd+Opt+Up/Down でページ送り（Ghostty の Cmd+Opt+Up/Down と同じ手で読めるように）",
+                        "manipulators": [
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.google\\.Chrome$"] }],
+                                "from": {
+                                    "key_code": "up_arrow",
+                                    "modifiers": { "mandatory": ["command", "option"] }
+                                },
+                                "to": [{ "key_code": "page_up" }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.google\\.Chrome$"] }],
+                                "from": {
+                                    "key_code": "down_arrow",
+                                    "modifiers": { "mandatory": ["command", "option"] }
+                                },
+                                "to": [{ "key_code": "page_down" }],
+                                "type": "basic"
+                            }
+                        ]
+                    },
+                    {
                         "description": "Ctrl+Cmd+S → Claude の終わったときの通知の音を入れ替える (bin/claude-notify-sound)",
                         "manipulators": [
                             {
