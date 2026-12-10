@@ -12,7 +12,7 @@
             "complex_modifications": {
                 "rules": [
                     {
-                        "description": "Chrome: Cmd+Opt+Up/Down でページ送り（Ghostty の Cmd+Opt+Up/Down と同じ手で読めるように）",
+                        "description": "Chrome: Cmd+Opt+Up/Down で矢印 8 回分スクロール（ページ送りでは動きすぎるため。Ghostty の Cmd+Opt+Up/Down と同じ手で読めるように）",
                         "manipulators": [
                             {
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.google\\.Chrome$"] }],
@@ -20,7 +20,7 @@
                                     "key_code": "up_arrow",
                                     "modifiers": { "mandatory": ["command", "option"] }
                                 },
-                                "to": [{ "key_code": "page_up" }],
+                                "to": [{ "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }, { "key_code": "up_arrow" }],
                                 "type": "basic"
                             },
                             {
@@ -29,7 +29,7 @@
                                     "key_code": "down_arrow",
                                     "modifiers": { "mandatory": ["command", "option"] }
                                 },
-                                "to": [{ "key_code": "page_down" }],
+                                "to": [{ "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }, { "key_code": "down_arrow" }],
                                 "type": "basic"
                             }
                         ]
