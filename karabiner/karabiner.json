@@ -12,12 +12,12 @@
             "complex_modifications": {
                 "rules": [
                     {
-                        "description": "Ctrl+Opt+S → Claude の終わったときの通知の音を入れ替える (bin/claude-notify-sound)",
+                        "description": "Ctrl+Cmd+S → Claude の終わったときの通知の音を入れ替える (bin/claude-notify-sound)",
                         "manipulators": [
                             {
                                 "from": {
                                     "key_code": "s",
-                                    "modifiers": { "mandatory": ["control", "option"] }
+                                    "modifiers": { "mandatory": ["control", "command"] }
                                 },
                                 "to": [{ "shell_command": "$HOME/dotfiles/bin/claude-notify-sound" }],
                                 "type": "basic"

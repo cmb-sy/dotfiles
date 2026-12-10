@@ -5,7 +5,7 @@
 #
 #   claude-notify-sound
 #
-# Bound to Ctrl+Opt+S in karabiner/karabiner.json.
+# Bound to Ctrl+Cmd+S in karabiner/karabiner.json.
 # Overrides: CLAUDE_NOTIFY_SOUND_FLAG (default ~/.local/state/claude/notify-sound).
 
 set -euo pipefail
