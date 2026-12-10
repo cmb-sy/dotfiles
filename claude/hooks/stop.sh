@@ -21,6 +21,21 @@ if [ -x "$JQ" ]; then
     > "$HOME/.cache/claude-tts.last-transcript" 2>/dev/null
 fi
 
+# --- Silent macOS notification: the reply finished ---
+# Title is the session's folder, body the first line of the reply (the status
+# tag). No sound: display notification is silent unless "sound name" is given.
+if [ -x "$JQ" ] && [ "${CLAUDE_DONE_NOTIFY:-1}" != 0 ]; then
+  title="$(printf '%s' "$INPUT" | "$JQ" -r '.cwd // empty' 2>/dev/null)"
+  title="Claude Code: ${title##*/}"
+  body="$(printf '%s' "$INPUT" | "$JQ" -r '.last_assistant_message // empty' 2>/dev/null \
+    | tr -d '`' | awk 'NF { print; exit }' | cut -c1-120)"
+  [ -n "$body" ] || body="応答が終わった"
+  # osascript takes one AppleScript string, so quotes must be escaped.
+  esc() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
+  osascript -e "display notification \"$(esc "$body")\" with title \"$(esc "$title")\"" \
+    >/dev/null 2>&1 </dev/null &
+fi
+
 # --- claude-stats collector ---
 [ -f "$CONFIG_DIR/project-path" ] || exit 0
 [ -f "$CONFIG_DIR/env" ] || exit 0

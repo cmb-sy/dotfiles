@@ -16,7 +16,7 @@ setup() {
 }
 
 run_stop() {  # $1 = HERDR_PANE_ID (may be empty)
-  run env HOME="$FAKE_HOME" HERDR_PANE_ID="$1" bash "$SCRIPT" <<< '{"transcript_path":"/x/t.jsonl"}'
+  run env HOME="$FAKE_HOME" CLAUDE_DONE_NOTIFY=0 HERDR_PANE_ID="$1" bash "$SCRIPT" <<< '{"transcript_path":"/x/t.jsonl"}'
 }
 
 @test "正常終了でこのペインの自動 continue カウンタを消す" {
@@ -37,4 +37,30 @@ run_stop() {  # $1 = HERDR_PANE_ID (may be empty)
   [ "$status" -eq 0 ]
   [ -f "$OWN" ]
   [ -f "$OTHER" ]
+}
+
+# A stub osascript records the AppleScript it was given.
+run_notify() {  # $1 = hook input
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$2" >> "%s/osa"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/osascript"
+  chmod +x "$BATS_TEST_TMPDIR/bin/osascript"
+  run env HOME="$FAKE_HOME" PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash "$SCRIPT" <<< "$1"
+  wait
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$BATS_TEST_TMPDIR/osa" ] && break; sleep 0.2; done
+}
+
+@test "終わると、フォルダ名と返答の 1 行目で音なしの通知を出す" {
+  run_notify '{"cwd":"/x/dotfiles","last_assistant_message":"`【完了】`\n\n本文 \"引用\""}'
+  grep -qF 'display notification "【完了】" with title "Claude Code: dotfiles"' "$BATS_TEST_TMPDIR/osa"
+  [ "$(grep -c 'sound name' "$BATS_TEST_TMPDIR/osa")" -eq 0 ]
+}
+
+@test "返答が無ければ「応答が終わった」と出す" {
+  run_notify '{"cwd":"/x/obsidian"}'
+  grep -qF 'display notification "応答が終わった"' "$BATS_TEST_TMPDIR/osa"
+}
+
+@test "引用符は通知の文を壊さない" {
+  run_notify '{"cwd":"/x/a","last_assistant_message":"say \"hi\""}'
+  grep -qF 'display notification "say \"hi\""' "$BATS_TEST_TMPDIR/osa"
 }
