@@ -193,3 +193,13 @@ print($1)" "$CMD"
   rm -rf "$d"
   [ "$output" = "[('-', 1, 'a'), ('-', 2, 'b')]" ]
 }
+
+@test "safe / read_new: 制御文字は点にし、リンクは辿らず、大きすぎる・普通でないファイルは読まない" {
+  run py "[m.safe('a\x1b[31mb‮c\td'), m.wrap('x\x07y', 10)]"
+  [ "$output" = "['a·[31mb·c    d', ['x·y']]" ]
+  ln -s /etc/hosts "$TEST_TMPDIR/link"
+  mkfifo "$TEST_TMPDIR/pipe"
+  head -c 2000001 /dev/zero | tr '\0' 'a' > "$TEST_TMPDIR/big"
+  run py "[m.read_new('$TEST_TMPDIR/link'), m.read_new('$TEST_TMPDIR/pipe'), m.read_new('$TEST_TMPDIR/big')]"
+  [ "$output" = "[(['-> /etc/hosts'], False), ([], True), (None, False)]" ]
+}

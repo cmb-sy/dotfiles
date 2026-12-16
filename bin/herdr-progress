@@ -26,7 +26,7 @@ the changed lines coloured, or the changed lines alone.
   n / p       the next / previous change
   j / k, Space / b, g / G   scroll
 """
-import json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
+import json, os, re, select, stat, subprocess, sys, termios, time, tty, unicodedata
 
 HERDR = os.environ.get("HERDR_BIN") or "herdr"
 HOME = os.path.expanduser("~")
@@ -169,7 +169,9 @@ LIST_ROWS = 8
 def git(where, *args):
     # stdout of a git command as text, or None when it fails.
     try:
-        p = subprocess.run(["git", "-C", where, "-c", "core.quotepath=off", *args],
+        # No fsmonitor and no hooks: the repository's config must not start programs.
+        p = subprocess.run(["git", "-C", where, "-c", "core.quotepath=off",
+                            "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -178,13 +180,29 @@ def git(where, *args):
 
 def read_new(full):
     # (lines, binary) of a file git has no old side for; lines is None when too large.
+    # A link is shown as its target, never followed; only a regular file is
+    # read, and no more of it than MAX_BYTES.
     try:
-        if os.path.getsize(full) > MAX_BYTES:
-            return None, False
-        with open(full, "rb") as f:
-            data = f.read()
+        if stat.S_ISLNK(os.lstat(full).st_mode):
+            return ["-> " + os.readlink(full)], False
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return [], False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return [], True
+        data = os.read(fd, MAX_BYTES + 1)
+        while 0 < len(data) <= MAX_BYTES:
+            more = os.read(fd, MAX_BYTES + 1 - len(data))
+            if not more:
+                break
+            data += more
+    except OSError:
+        return [], False
+    finally:
+        os.close(fd)
+    if len(data) > MAX_BYTES:
+        return None, False
     if b"\0" in data:
         return [], True
     return data.decode("utf-8", "replace").splitlines(), False
@@ -199,7 +217,7 @@ def changed(cwd):
     top = top.strip()
     status = git(top, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
     counts = {}
-    for rec in (git(top, "diff", "HEAD", "--numstat", "-z", "--no-renames") or "").split("\0"):
+    for rec in (git(top, "diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv") or "").split("\0"):
         parts = rec.split("\t", 2)
         if len(parts) == 3:
             counts[parts[2]] = (parts[0], parts[1])
@@ -262,19 +280,26 @@ def file_lines(top, f):
         return []
     full = os.path.join(top, f["path"])
     try:
-        if os.path.getsize(full) > MAX_BYTES:
+        if os.lstat(full).st_size > MAX_BYTES:
             return None
     except OSError:
         pass
     if not f["tracked"]:
         lines, _ = read_new(full)
         return None if lines is None else [("+", i + 1, t) for i, t in enumerate(lines)]
-    out = git(top, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-renames",
+    out = git(top, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
               "-U1000000", "--", f["path"])
     return parse_diff(out or "")
 
 
 # --- drawing --------------------------------------------------------------------
+
+def safe(s):
+    # Text from a file or a file name, with nothing the terminal would obey:
+    # control and format characters (escapes, bidi marks) become a dot.
+    return "".join("·" if unicodedata.category(c) in ("Cc", "Cf") else c
+                   for c in s.replace("\t", "    "))
+
 
 def cells(ch):
     return 2 if unicodedata.east_asian_width(ch) in "WF" else (0 if unicodedata.combining(ch) else 1)
@@ -284,7 +309,7 @@ def wrap(line, width):
     # Fold by display columns (a CJK character takes two), never mid-character.
     width = max(width, 4)
     out, cur, used = [], "", 0
-    for ch in "".join(c for c in line.replace("\t", "    ") if c >= " "):
+    for ch in safe(line):
         w = cells(ch)
         if used + w > width and cur:
             out.append(cur)
@@ -351,7 +376,7 @@ def list_rows(files, sel, width):
     rows = []
     for i, f in enumerate(files[start:start + LIST_ROWS], start):
         plain, coloured = counts_text(f)
-        name = clip(f["path"], width - 3 - shown(plain), tail=True)
+        name = clip(safe(f["path"]), width - 3 - shown(plain), tail=True)
         gap = " " * max(width - 2 - shown(name) - shown(plain), 1)
         if i == sel:
             rows.append(("\x1b[1;97m▶ %s\x1b[0m%s%s" % (name, gap, coloured), SEL_BG))
@@ -392,7 +417,7 @@ def frame(view, cols, height):
     top += list_rows(files, view["sel"], width)
     top.append(dim("─" * width))
     mode = "［全体］" if view["whole"] else "［差分］"
-    top.append(("\x1b[1;97m%s\x1b[0m \x1b[33m%s\x1b[0m" % (clip(f["path"], width - 9, tail=True), mode), BG))
+    top.append(("\x1b[1;97m%s\x1b[0m \x1b[33m%s\x1b[0m" % (clip(safe(f["path"]), width - 9, tail=True), mode), BG))
     top.append(("", BG))
     room = max(height - len(top) - 1, 1)
     if f["binary"]:
