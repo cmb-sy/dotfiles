@@ -8,8 +8,10 @@ right of the Claude pane.
   herdr-progress wider | narrower
                                widen or narrow this tab's pane (Cmd+Ctrl+
                                Shift+Left/Right); the next open uses that width
+  herdr-progress focus         move the cursor from the Claude pane to this
+                               tab's pane, or back (Cmd+Opt+Enter)
   herdr-progress panel <pane>  show the changes under the working directory of
-                               <pane>; q closes it
+                               <pane>; toggle closes it
 
 The pane carries the label "progress", which is how toggle finds it.
 Overrides: HERDR_BIN, HERDR_ACTIVE_PANE_ID / HERDR_PANE_ID (the pane the key
@@ -21,10 +23,14 @@ The panel lists the changed files (tracked changes against HEAD and untracked
 files), newest first, and under the list the chosen file: the whole file with
 the changed lines coloured, or the changed lines alone.
 
-  Up / Down   choose a file (until then the newest change is followed)
-  f           the whole file / the changed lines alone
-  n / p       the next / previous change
-  j / k, Space / b, g / G   scroll
+  Up / Down           choose a file (until then the newest change is followed)
+  Cmd+Opt+Up / Down   scroll a line (they arrive as Page Up / Page Down)
+  f                   the whole file / the changed lines alone
+  n / p               the next / previous change
+  Space / b, g / G    scroll a page, to the top, to the end
+
+The agent's state (idle, working, blocked) sits at the right end of the
+chosen file's name.
 """
 import json, os, re, select, stat, subprocess, sys, termios, time, tty, unicodedata
 
@@ -116,6 +122,33 @@ def resize(by):
             with open(WIDTH_FILE, "w", encoding="utf-8") as f:
                 f.write(str(got))
     except (HerdrError, OSError) as e:
+        print("herdr-progress: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def focus():
+    # Cmd+Opt+Enter: from this tab's Claude pane into its right pane, and from
+    # the right pane back.
+    me = active_pane()
+    if not me:
+        print("herdr-progress: run inside herdr", file=sys.stderr)
+        return 1
+    try:
+        here = herdr("pane", "get", me).get("pane") or {}
+        tab, ws = text(here.get("tab_id")), text(here.get("workspace_id"))
+        panes = [p for p in herdr("pane", "list", "--workspace", ws).get("panes") or []
+                 if text(p.get("tab_id")) == tab]
+        mine = next((text(p.get("pane_id")) for p in panes if text(p.get("label")) == LABEL), "")
+        agent = next((text(p.get("pane_id")) for p in panes if p.get("agent")), "")
+        if not mine or not agent:
+            return 0
+        # The right pane was split off the Claude pane: they are neighbours.
+        if me == mine:
+            herdr("pane", "focus", "--direction", "left", "--pane", mine)
+        else:
+            herdr("pane", "focus", "--direction", "right", "--pane", agent)
+    except HerdrError as e:
         print("herdr-progress: %s" % e, file=sys.stderr)
         return 1
     return 0
@@ -400,11 +433,13 @@ def shown(row):
     return sum(cells(c) for c in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row))
 
 
-HINT = "↑↓ 選ぶ  f 全体/差分  n/p 変更  j/k 行  q 閉じる"
+HINT = "↑↓ 選ぶ  ⌥⌘↑↓ 行  f 全体/差分  n/p 変更"
+STATE_STYLE = {"idle": "1;32", "working": "1;33", "blocked": "1;31"}
+STATE_MARK = {"idle": "○", "working": "●", "blocked": "!"}
 
 
 def frame(view, cols, height):
-    # The whole pane as painted lines. view: top, files, sel, lines, whole, off.
+    # The whole pane as painted lines. view: top, files, sel, lines, whole, off, state.
     width = max(cols - 2, 10)
     dim = lambda s: ("\x1b[%sm%s\x1b[0m" % (DIM, s), BG)
     files = view["files"]
@@ -417,7 +452,12 @@ def frame(view, cols, height):
     top += list_rows(files, view["sel"], width)
     top.append(dim("─" * width))
     mode = "［全体］" if view["whole"] else "［差分］"
-    top.append(("\x1b[1;97m%s\x1b[0m \x1b[33m%s\x1b[0m" % (clip(safe(f["path"]), width - 9, tail=True), mode), BG))
+    state = view.get("state") if view.get("state") in STATE_MARK else ""
+    badge = "%s %s" % (STATE_MARK[state], state) if state else ""
+    name = clip(safe(f["path"]), width - 10 - shown(badge), tail=True)
+    gap = " " * max(width - shown(name) - 9 - shown(badge), 1)
+    top.append(("\x1b[1;97m%s\x1b[0m \x1b[33m%s\x1b[0m%s\x1b[%sm%s\x1b[0m"
+                % (name, mode, gap, STATE_STYLE.get(state, DIM), badge), BG))
     top.append(("", BG))
     room = max(height - len(top) - 1, 1)
     if f["binary"]:
@@ -445,6 +485,9 @@ def keys(data):
         elif data[i:i + 3] in (b"\x1b[B", b"\x1bOB"):
             out.append("down")
             i += 3
+        elif data[i:i + 4] in (b"\x1b[5~", b"\x1b[6~"):
+            out.append("pgup" if data[i + 2:i + 3] == b"5" else "pgdn")
+            i += 4
         elif data[i:i + 1] == b"\x1b":
             # Another escape sequence: skip to its final letter.
             i += 1
@@ -483,7 +526,8 @@ def panel(pid):
                     manual = manual and bool(want)
                 sel = names.index(path) if path in names else 0
                 lines = file_lines(top, files[sel]) if files else []
-                view.update(top=top, files=files, sel=sel, lines=lines)
+                view.update(top=top, files=files, sel=sel, lines=lines,
+                            state=text(pane.get("agent_status")))
                 due = time.time() + REFRESH
             size = os.get_terminal_size()
             if jump and view["files"] and view["lines"]:
@@ -504,7 +548,7 @@ def panel(pid):
                 return 0
             page = max(size.lines - LIST_ROWS - 6, 1)
             for key in keys(data):
-                if key in ("q", "\x03"):
+                if key == "\x03":
                     return 0
                 if key in ("up", "down") and view["files"]:
                     n = len(view["files"])
@@ -521,8 +565,8 @@ def panel(pid):
                           ([m for m in reversed(marks) if m < here] or marks[:1])
                     if nxt:
                         view["off"] = max(nxt[0] - (3 if view["whole"] else 0), 0)
-                elif key in ("j", "k"):
-                    view["off"] += 1 if key == "j" else -1
+                elif key in ("pgup", "pgdn"):
+                    view["off"] += 1 if key == "pgdn" else -1
                 elif key in (" ", "b"):
                     view["off"] += page if key == " " else -page
                 elif key == "g":
@@ -540,11 +584,13 @@ def panel(pid):
 def main(argv):
     if argv == ["toggle"]:
         return toggle()
+    if argv == ["focus"]:
+        return focus()
     if argv in (["wider"], ["narrower"]):
         return resize(1 if argv == ["wider"] else -1)
     if len(argv) == 2 and argv[0] == "panel" and argv[1]:
         return panel(argv[1])
-    print("usage: herdr-progress toggle | wider | narrower | panel <pane_id>", file=sys.stderr)
+    print("usage: herdr-progress toggle | focus | wider | narrower | panel <pane_id>", file=sys.stderr)
     return 2
 
 

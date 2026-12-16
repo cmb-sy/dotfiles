@@ -15,7 +15,7 @@ setup() {
 #!/bin/bash
 printf '%s\\n' "\$*" >> "$TEST_TMPDIR/calls"
 case "\$1 \$2" in
-  "pane get") printf '{"result":{"pane":{"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1","cwd":"%s"}}}' "\$3" "\${FAKE_CWD:-/nonexistent}" ;;
+  "pane get") printf '{"result":{"pane":{"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1","cwd":"%s","agent_status":"%s"}}}' "\$3" "\${FAKE_CWD:-/nonexistent}" "\${FAKE_STATE:-idle}" ;;
   "pane list") printf '%s' "\${FAKE_PANES:-}" ;;
   "pane layout") printf '%s' '{"result":{"layout":{"panes":[{"pane_id":"w1:p2","rect":{"width":140}}]}}}' ;;
   "pane split") printf '%s' '{"result":{"pane":{"pane_id":"w1:p9"}}}'; exit "\${FAKE_SPLIT_EXIT:-0}" ;;
@@ -52,7 +52,7 @@ panes() { local IFS=,; export FAKE_PANES="{\"result\":{\"panes\":[$*]}}"; }
   [ "$status" -eq 2 ]
 }
 
-# panel_run [keys]: draw the panel in a 30x36 pty, send the keys, then q.
+# panel_run [keys]: draw the panel in a 30x36 pty, send the keys, then Ctrl+C.
 panel_run() {
   run python3 -c '
 import fcntl, os, pty, select, struct, sys, termios, time
@@ -76,7 +76,7 @@ if sys.argv[2]:
     out = b""
     os.write(fd, sys.argv[2].encode().decode("unicode_escape").encode())
     pump(0.8)
-os.write(fd, b"q")
+os.write(fd, b"\x03")
 end = time.time() + 5
 while not os.waitpid(pid, os.WNOHANG)[0] and time.time() < end:
     pump(0.1)
@@ -125,24 +125,29 @@ repo() {
   printf '%s\n' "$plain" | grep -qxF "3 ファイル  +4 -2"
   # Newest first; the untracked file counts as new.
   [ "$(printf '%s\n' "$plain" | sed -n 2,4p | sed -E 's/ +/ /g' | tr '\n' '|')" = "▶ a.txt +2 -1| b.txt +1 -1| 新.md 新規 +1|" ]
-  printf '%s\n' "$plain" | grep -qxF "a.txt ［全体］"
+  # The agent's state at the right end of the chosen file's name.
+  printf '%s\n' "$plain" | grep -qE '^a\.txt ［全体］ +○ idle$'
+  printf '%s' "$output" | grep -qF $'\e[1;32m○ idle'
   # The whole file: unchanged lines too, the old line beside the new one.
   [ "$(printf '%s\n' "$plain" | grep -E '^ +[0-9]+ ' | sed -E 's/^ +//' | tr '\n' '|')" = "1   one|2 - two|2 + TWO|3   three|4   four|5   five|6 + six|" ]
   printf '%s' "$output" | grep -qF $'\e[38;5;114m+ TWO'
   printf '%s' "$output" | grep -qF $'\e[38;5;210m- two'
   # Nothing of the old panel.
-  [ "$(printf '%s\n' "$plain" | grep -c -e idle -e GOAL -e STEPS)" -eq 0 ]
+  [ "$(printf '%s\n' "$plain" | grep -c -e '[0-9][0-9]:[0-9][0-9]' -e GOAL -e STEPS)" -eq 0 ]
 }
 
 @test "panel: f で変わった行だけにし、↓ で次のファイルを選ぶ" {
   repo
   panel_run 'f'
-  printf '%s\n' "$plain" | grep -qxF "a.txt ［差分］"
+  printf '%s\n' "$plain" | grep -qE '^a\.txt ［差分］ '
+  # q no longer closes the panel: it is still drawing after one.
+  FAKE_STATE=working panel_run 'qf'
+  printf '%s\n' "$plain" | grep -qE '^a\.txt ［差分］ +● working$'
   # The changed lines alone, a blank row between the two runs.
   [ "$(printf '%s\n' "$plain" | sed -n '/［差分］/,$p' | sed -n 3,6p | sed -E 's/^ +//' | tr '\n' '|')" = "2 - two|2 + TWO||6 + six|" ]
   panel_run '\x1b[B\x1b[B'
   rm -rf "$FAKE_CWD"
-  printf '%s\n' "$plain" | grep -qxF "新.md ［全体］"
+  printf '%s\n' "$plain" | grep -qE '^新\.md ［全体］ '
   printf '%s\n' "$plain" | grep -qE '^ +1 \+ 新しい$'
   printf '%s\n' "$plain" | grep -qE '^▶ 新\.md'
 }
@@ -202,4 +207,27 @@ print($1)" "$CMD"
   head -c 2000001 /dev/zero | tr '\0' 'a' > "$TEST_TMPDIR/big"
   run py "[m.read_new('$TEST_TMPDIR/link'), m.read_new('$TEST_TMPDIR/pipe'), m.read_new('$TEST_TMPDIR/big')]"
   [ "$output" = "[(['-> /etc/hosts'], False), ([], True), (None, False)]" ]
+}
+
+@test "panel: Cmd+Opt+↑↓（Page Up / Down で届く）で 1 行ずつ動かす" {
+  FAKE_CWD="$(make_tmp_git_repo)"
+  export FAKE_CWD
+  seq 1 60 > "$FAKE_CWD/n.txt"
+  panel_run '\x1b[6~\x1b[6~\x1b[5~'
+  rm -rf "$FAKE_CWD"
+  # Two down, one up: the first row shown is line 2.
+  [ "$(printf '%s\n' "$plain" | grep -E '^ +[0-9]+ \+' | head -1 | sed -E 's/ +/ /g')" = " 2 + 2" ]
+}
+
+@test "focus: Claude のペインからは右のペインへ、右のペインからは戻す。右のペインが無ければ何もしない" {
+  panes "$(pane w1:p2 '' claude)" "$(pane w1:p9 progress)"
+  HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" focus
+  [ "$status" -eq 0 ]
+  HERDR_ACTIVE_PANE_ID=w1:p9 run "$CMD" focus
+  [ "$(grep '^pane focus' "$TEST_TMPDIR/calls" | tr '\n' '|')" = "pane focus --direction right --pane w1:p2|pane focus --direction left --pane w1:p9|" ]
+  rm "$TEST_TMPDIR/calls"
+  panes "$(pane w1:p2 '' claude)"
+  HERDR_ACTIVE_PANE_ID=w1:p2 run "$CMD" focus
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^pane focus' "$TEST_TMPDIR/calls")" -eq 0 ]
 }
