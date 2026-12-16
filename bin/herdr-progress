@@ -204,7 +204,9 @@ def git(where, *args):
     # stdout of a git command as text, or None when it fails.
     try:
         # No fsmonitor and no hooks: the repository's config must not start programs.
-        p = subprocess.run(["git", "-C", where, "-c", "core.quotepath=off",
+        # --no-optional-locks: reading every second must never hold index.lock
+        # against the git commands of the session beside it.
+        p = subprocess.run(["git", "--no-optional-locks", "-C", where, "-c", "core.quotepath=off",
                             "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
