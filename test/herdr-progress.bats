@@ -136,7 +136,7 @@ repo() {
   [ "$(printf '%s\n' "$plain" | grep -c -e '[0-9][0-9]:[0-9][0-9]' -e GOAL -e STEPS)" -eq 0 ]
 }
 
-@test "panel: f で変わった行だけにし、↓ で次のファイルを選ぶ" {
+@test "panel: f で変わった行だけにし、→ で次のファイルを選ぶ" {
   repo
   panel_run 'f'
   printf '%s\n' "$plain" | grep -qE '^a\.txt ［差分］ '
@@ -145,7 +145,7 @@ repo() {
   printf '%s\n' "$plain" | grep -qE '^a\.txt ［差分］ +● working$'
   # The changed lines alone, a blank row between the two runs.
   [ "$(printf '%s\n' "$plain" | sed -n '/［差分］/,$p' | sed -n 3,6p | sed -E 's/^ +//' | tr '\n' '|')" = "2 - two|2 + TWO||6 + six|" ]
-  panel_run '\x1b[B\x1b[B'
+  panel_run '\x1b[C\x1b[C'
   rm -rf "$FAKE_CWD"
   printf '%s\n' "$plain" | grep -qE '^新\.md ［全体］ '
   printf '%s\n' "$plain" | grep -qE '^ +1 \+ 新しい$'
@@ -209,14 +209,18 @@ print($1)" "$CMD"
   [ "$output" = "[(['-> /etc/hosts'], False), ([], True), (None, False)]" ]
 }
 
-@test "panel: Cmd+Opt+↑↓（Page Up / Down で届く）で 1 行ずつ動かす" {
+@test "panel: ↑↓ で 1 行ずつ、Cmd+Opt+↑↓（Page Up / Down で届く）で大きく動かす" {
   FAKE_CWD="$(make_tmp_git_repo)"
   export FAKE_CWD
   seq 1 60 > "$FAKE_CWD/n.txt"
-  panel_run '\x1b[6~\x1b[6~\x1b[5~'
-  rm -rf "$FAKE_CWD"
+  panel_run '\x1b[B\x1b[B\x1b[A'
   # Two down, one up: the first row shown is line 2.
   [ "$(printf '%s\n' "$plain" | grep -E '^ +[0-9]+ \+' | head -1 | sed -E 's/ +/ /g')" = " 2 + 2" ]
+  # One Page Down from the top goes further than a line.
+  panel_run '\x1b[6~'
+  rm -rf "$FAKE_CWD"
+  first="$(printf '%s\n' "$plain" | grep -E '^ +[0-9]+ \+' | head -1 | sed -E 's/^ +([0-9]+).*/\1/')"
+  [ "$first" -ge 8 ]
 }
 
 @test "focus: Claude のペインからは右のペインへ、右のペインからは戻す。右のペインが無ければ何もしない" {

@@ -23,8 +23,9 @@ The panel lists the changed files (tracked changes against HEAD and untracked
 files), newest first, and under the list the chosen file: the whole file with
 the changed lines coloured, or the changed lines alone.
 
-  Up / Down           choose a file (until then the newest change is followed)
-  Cmd+Opt+Up / Down   scroll a line (they arrive as Page Up / Page Down)
+  Up / Down           scroll a line
+  Cmd+Opt+Up / Down   scroll half a pane (they arrive as Page Up / Page Down)
+  Left / Right        choose a file (until then the newest change is followed)
   f                   the whole file / the changed lines alone
   n / p               the next / previous change
   Space / b, g / G    scroll a page, to the top, to the end
@@ -433,7 +434,7 @@ def shown(row):
     return sum(cells(c) for c in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row))
 
 
-HINT = "↑↓ 選ぶ  ⌥⌘↑↓ 行  f 全体/差分  n/p 変更"
+HINT = "↑↓ 行  ⌥⌘↑↓ 速く  ←→ ファイル  f 全体/差分  n/p 変更"
 STATE_STYLE = {"idle": "1;32", "working": "1;33", "blocked": "1;31"}
 STATE_MARK = {"idle": "○", "working": "●", "blocked": "!"}
 
@@ -484,6 +485,9 @@ def keys(data):
             i += 3
         elif data[i:i + 3] in (b"\x1b[B", b"\x1bOB"):
             out.append("down")
+            i += 3
+        elif data[i:i + 3] in (b"\x1b[C", b"\x1bOC", b"\x1b[D", b"\x1bOD"):
+            out.append("right" if data[i + 2:i + 3] == b"C" else "left")
             i += 3
         elif data[i:i + 4] in (b"\x1b[5~", b"\x1b[6~"):
             out.append("pgup" if data[i + 2:i + 3] == b"5" else "pgdn")
@@ -550,9 +554,9 @@ def panel(pid):
             for key in keys(data):
                 if key == "\x03":
                     return 0
-                if key in ("up", "down") and view["files"]:
+                if key in ("left", "right") and view["files"]:
                     n = len(view["files"])
-                    path = view["files"][(view["sel"] + (1 if key == "down" else -1)) % n]["path"]
+                    path = view["files"][(view["sel"] + (1 if key == "right" else -1)) % n]["path"]
                     manual, jump, due = True, True, 0.0
                     view["sel"] = [f["path"] for f in view["files"]].index(path)
                     view["lines"] = file_lines(view["top"], view["files"][view["sel"]])
@@ -565,8 +569,10 @@ def panel(pid):
                           ([m for m in reversed(marks) if m < here] or marks[:1])
                     if nxt:
                         view["off"] = max(nxt[0] - (3 if view["whole"] else 0), 0)
+                elif key in ("up", "down"):
+                    view["off"] += 1 if key == "down" else -1
                 elif key in ("pgup", "pgdn"):
-                    view["off"] += 1 if key == "pgdn" else -1
+                    view["off"] += (page // 2 or 1) * (1 if key == "pgdn" else -1)
                 elif key in (" ", "b"):
                     view["off"] += page if key == " " else -page
                 elif key == "g":
