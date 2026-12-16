@@ -82,7 +82,7 @@ key = "ctrl+f8"                 # Cmd+Ctrl+C
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/ghostty-bg-cycle"'
 
-# The time and the Claude agent's state in a narrow pane on the right:
+# The uncommitted changes of the Claude pane's repository in a pane on the right:
 # Cmd+Ctrl+Right opens it, again closes it. "shell" runs without a
 # throwaway pane; herdr passes the pane the key was pressed in.
 [[keys.command]]

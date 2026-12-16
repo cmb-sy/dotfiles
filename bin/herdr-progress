@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""The time and the Claude agent's state (idle, working, blocked), in a
-narrow pane on the right of the Claude pane.
+"""The uncommitted changes of the Claude pane's repository, in a pane on the
+right of the Claude pane.
 
   herdr-progress toggle        open the pane beside the Claude pane of the tab
                                the key was pressed in, or close it when that
@@ -8,8 +8,8 @@ narrow pane on the right of the Claude pane.
   herdr-progress wider | narrower
                                widen or narrow this tab's pane (Cmd+Ctrl+
                                Shift+Left/Right); the next open uses that width
-  herdr-progress panel <pane>  show the state of the Claude agent in <pane>;
-                               q closes it
+  herdr-progress panel <pane>  show the changes under the working directory of
+                               <pane>; q closes it
 
 The pane carries the label "progress", which is how toggle finds it.
 Overrides: HERDR_BIN, HERDR_ACTIVE_PANE_ID / HERDR_PANE_ID (the pane the key
@@ -17,23 +17,25 @@ or command came from), HERDR_PROGRESS_SELF (the command a new pane runs;
 default this file), HERDR_PROGRESS_FLOW (where the chosen width is kept;
 default ~/.cache/herdr-progress).
 
-Below the state the panel shows the flow of the latest instruction, which the
-Claude session writes (the progress mod's flow tool) to
-<HERDR_PROGRESS_FLOW>/flow/<session id>.json as {"title", "steps": [{"state":
-done|now|next, "text"}]}; the session id is the one herdr reports for the pane.
+The panel lists the changed files (tracked changes against HEAD and untracked
+files), newest first, and under the list the chosen file: the whole file with
+the changed lines coloured, or the changed lines alone.
+
+  Up / Down   choose a file (until then the newest change is followed)
+  f           the whole file / the changed lines alone
+  n / p       the next / previous change
+  j / k, Space / b, g / G   scroll
 """
 import json, os, re, select, subprocess, sys, termios, time, tty, unicodedata
 
 HERDR = os.environ.get("HERDR_BIN") or "herdr"
 HOME = os.path.expanduser("~")
 LABEL = "progress"
-# The pane is about this many columns wide unless wider / narrower chose another.
-WIDTH = 16
+# The pane takes this share of the Claude pane unless wider / narrower chose a width.
+SHARE = 0.4
 REFRESH = 1.0
 
 DIM = "90"
-TITLE = "1;97"
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 class HerdrError(Exception):
@@ -72,7 +74,7 @@ def pane_width(pid):
 
 # The width the user last chose with wider / narrower, kept for the next open.
 WIDTH_FILE = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
-                          os.path.join(HOME, ".cache", "herdr-progress"), "width")
+                          os.path.join(HOME, ".cache", "herdr-progress"), "width-diff")
 # One press of wider / narrower, as a share of the tab's width.
 STEP = "0.02"
 
@@ -81,9 +83,9 @@ def saved_width():
     try:
         with open(WIDTH_FILE, encoding="utf-8") as f:
             w = int(f.read().strip())
-        return w if 8 <= w <= 200 else WIDTH
+        return w if 8 <= w <= 400 else None
     except (OSError, ValueError):
-        return WIDTH
+        return None
 
 
 def active_pane():
@@ -141,7 +143,8 @@ def toggle():
         total = pane_width(pid)
         # herdr gives the new pane the rest of the split pane's width.
         want = saved_width()
-        ratio = "%.4f" % (1 - (want + 1) / total) if total and total > want + 20 else "0.75"
+        ratio = ("%.4f" % (1 - (want + 1) / total) if want and total and total > want + 20
+                 else "%.4f" % (1 - SHARE))
         new = text((herdr("pane", "split", pid, "--direction", "right", "--ratio", ratio,
                           "--no-focus").get("pane") or {}).get("pane_id"))
         if not new:
@@ -155,27 +158,123 @@ def toggle():
     return 0
 
 
-# --- drawing --------------------------------------------------------------------
+# --- the changes ----------------------------------------------------------------
 
-FLOW_DIR = os.path.join(os.environ.get("HERDR_PROGRESS_FLOW") or
-                        os.path.join(HOME, ".cache", "herdr-progress"), "flow")
-FLOW_MARK = {"done": "[済]", "now": "[今]", "next": "[次]"}
-FLOW_STYLE = {"done": "2;37", "now": "1;33", "next": "97"}
+# A file larger than this is named, not shown.
+MAX_BYTES = 2_000_000
+# The list shows this many files at once.
+LIST_ROWS = 8
 
 
-def read_flow(session):
-    # The flow the session last wrote, or None when there is none or it is broken.
-    if not session or not all(c.isalnum() or c == "-" for c in session):
-        return None
+def git(where, *args):
+    # stdout of a git command as text, or None when it fails.
     try:
-        with open(os.path.join(FLOW_DIR, session + ".json"), encoding="utf-8") as f:
-            v = json.load(f)
-    except (OSError, ValueError):
+        p = subprocess.run(["git", "-C", where, "-c", "core.quotepath=off", *args],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
         return None
-    steps = [s for s in (v.get("steps") if isinstance(v, dict) else None) or []
-             if isinstance(s, dict) and s.get("state") in FLOW_MARK and text(s.get("text"))]
-    return {"title": text(v.get("title")), "steps": steps} if steps else None
+    return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
 
+
+def read_new(full):
+    # (lines, binary) of a file git has no old side for; lines is None when too large.
+    try:
+        if os.path.getsize(full) > MAX_BYTES:
+            return None, False
+        with open(full, "rb") as f:
+            data = f.read()
+    except OSError:
+        return [], False
+    if b"\0" in data:
+        return [], True
+    return data.decode("utf-8", "replace").splitlines(), False
+
+
+def changed(cwd):
+    # (top, files): top is None outside git. Files newest first, each
+    # {"path", "add", "del", "new", "binary", "tracked"}.
+    top = git(cwd, "rev-parse", "--show-toplevel") if cwd and os.path.isdir(cwd) else None
+    if top is None:
+        return None, []
+    top = top.strip()
+    status = git(top, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    counts = {}
+    for rec in (git(top, "diff", "HEAD", "--numstat", "-z", "--no-renames") or "").split("\0"):
+        parts = rec.split("\t", 2)
+        if len(parts) == 3:
+            counts[parts[2]] = (parts[0], parts[1])
+    files = []
+    for rec in (status or "").split("\0"):
+        if len(rec) < 4 or rec.endswith("/"):
+            continue
+        code, path = rec[:2], rec[3:]
+        full = os.path.join(top, path)
+        try:
+            mtime = os.lstat(full).st_mtime
+        except OSError:
+            mtime = 0.0
+        f = {"path": path, "mtime": mtime, "new": code == "??" or "A" in code,
+             "binary": False, "tracked": path in counts, "add": 0, "del": 0}
+        if f["tracked"]:
+            a, d = counts[path]
+            f["binary"] = a == "-"
+            f["add"], f["del"] = (int(a) if a.isdigit() else 0), (int(d) if d.isdigit() else 0)
+        else:
+            # No old side (untracked, or a repository without a commit): all of it is new.
+            lines, f["binary"] = read_new(full)
+            f["new"], f["add"] = True, len(lines or [])
+        files.append(f)
+    files.sort(key=lambda f: (-f["mtime"], f["path"]))
+    return top, files
+
+
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def parse_diff(out):
+    # A unified diff as [(kind, line number, text)]: "+" and " " carry the new
+    # file's number, "-" the old file's.
+    rows, old, new, inside = [], 0, 0, False
+    for ln in out.split("\n"):
+        m = HUNK.match(ln)
+        if m:
+            old, new, inside = int(m.group(1)), int(m.group(2)), True
+            continue
+        if not inside or not ln:
+            continue
+        kind, body = ln[0], ln[1:].rstrip("\r")
+        if kind == "+":
+            rows.append(("+", new, body))
+            new += 1
+        elif kind == "-":
+            rows.append(("-", old, body))
+            old += 1
+        elif kind == " ":
+            rows.append((" ", new, body))
+            old, new = old + 1, new + 1
+    return rows
+
+
+def file_lines(top, f):
+    # The whole file with its changes as [(kind, number, text)]; None when it
+    # is too large to show.
+    if f["binary"]:
+        return []
+    full = os.path.join(top, f["path"])
+    try:
+        if os.path.getsize(full) > MAX_BYTES:
+            return None
+    except OSError:
+        pass
+    if not f["tracked"]:
+        lines, _ = read_new(full)
+        return None if lines is None else [("+", i + 1, t) for i, t in enumerate(lines)]
+    out = git(top, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-renames",
+              "-U1000000", "--", f["path"])
+    return parse_diff(out or "")
+
+
+# --- drawing --------------------------------------------------------------------
 
 def cells(ch):
     return 2 if unicodedata.east_asian_width(ch) in "WF" else (0 if unicodedata.combining(ch) else 1)
@@ -185,7 +284,7 @@ def wrap(line, width):
     # Fold by display columns (a CJK character takes two), never mid-character.
     width = max(width, 4)
     out, cur, used = [], "", 0
-    for ch in "".join(c for c in line if c >= " "):
+    for ch in "".join(c for c in line.replace("\t", "    ") if c >= " "):
         w = cells(ch)
         if used + w > width and cur:
             out.append(cur)
@@ -195,65 +294,142 @@ def wrap(line, width):
     return out + [cur] if cur else out or [""]
 
 
-FLOW_ICON = {"done": "✓", "now": "▶", "next": "·"}
-ICON_STYLE = {"done": "32", "now": "1;33", "next": DIM}
-LABEL_STYLE = "2;37"
+def clip(s, width, tail=False):
+    # s cut to width display columns; tail keeps the end (a path's file name).
+    if sum(cells(c) for c in s) <= width:
+        return s
+    out, used = "", 1
+    for ch in (reversed(s) if tail else s):
+        if used + cells(ch) > width:
+            break
+        out, used = (ch + out if tail else out + ch), used + cells(ch)
+    return "…" + out if tail else out + "…"
 
 
-def hanging(icon, icon_style, words, style, width):
-    # An icon, then the text folded under itself, so each step reads as one block.
-    lines = wrap(words, width - 2)
-    out = ["\x1b[%sm%s\x1b[0m \x1b[%sm%s\x1b[0m" % (icon_style, icon, style, lines[0])]
-    return out + ["  \x1b[%sm%s\x1b[0m" % (style, r) for r in lines[1:]]
+# The pane's ground: a grey a step lighter than the conversation's.
+BG = "48;5;235"
+ADD_BG, DEL_BG, SEL_BG = "48;2;31;51;36", "48;2;58;34;36", "48;5;60"
+ADD, DEL, SAME = "38;5;114", "38;5;210", "38;5;250"
+STYLE = {"+": (ADD, ADD_BG), "-": (DEL, DEL_BG), " ": (SAME, BG)}
 
 
-def flow_rows(flow, width):
-    # The goal first, large, then the steps with how many are done.
-    if not flow:
-        return []
-    rows = ["", "\x1b[%smGOAL\x1b[0m" % LABEL_STYLE]
-    rows += ["\x1b[1;97m%s\x1b[0m" % r for r in wrap(flow["title"] or "（ゴール未設定）", width)]
-    steps = flow["steps"]
-    done = sum(1 for s in steps if s["state"] == "done")
-    rows += ["", "\x1b[%smSTEPS  %d/%d\x1b[0m" % (LABEL_STYLE, done, len(steps))]
-    for s in steps:
-        rows += hanging(FLOW_ICON[s["state"]], ICON_STYLE[s["state"]], text(s["text"]),
-                        FLOW_STYLE[s["state"]], width)
+def body_rows(lines, whole, width):
+    # (rows, marks): rows are (text, background); marks are the rows where a
+    # run of changed lines starts. Without whole, only the changed lines, a
+    # blank row between runs.
+    digits = max(4, len(str(max((n for _, n, _ in lines), default=0))))
+    rows, marks, prev = [], [], " "
+    for i, (kind, num, body) in enumerate(lines):
+        if kind == " " and not whole:
+            prev = kind
+            continue
+        if kind != " " and prev == " ":
+            if rows and not whole:
+                rows.append(("", BG))
+            marks.append(len(rows))
+        prev = kind
+        fg, bg = STYLE[kind]
+        parts = wrap(body, width - digits - 3)
+        sign = kind if kind != " " else " "
+        rows.append(("\x1b[%sm%*d\x1b[0m \x1b[%sm%s %s\x1b[0m" % (DIM, digits, num, fg, sign, parts[0]), bg))
+        rows += [("%s\x1b[%sm%s\x1b[0m" % (" " * (digits + 3), fg, r), bg) for r in parts[1:]]
+    return rows, marks
+
+
+def counts_text(f):
+    if f["binary"]:
+        return "bin", "\x1b[%smbin\x1b[0m" % DIM
+    if f["new"]:
+        return "新規 +%d" % f["add"], "\x1b[%sm新規 +%d\x1b[0m" % (ADD, f["add"])
+    return ("+%d -%d" % (f["add"], f["del"]),
+            "\x1b[%sm+%d\x1b[0m \x1b[%sm-%d\x1b[0m" % (ADD, f["add"], DEL, f["del"]))
+
+
+def list_rows(files, sel, width):
+    # The changed files, the chosen one marked; a window of LIST_ROWS around it.
+    start = min(max(sel - LIST_ROWS // 2, 0), max(len(files) - LIST_ROWS, 0))
+    rows = []
+    for i, f in enumerate(files[start:start + LIST_ROWS], start):
+        plain, coloured = counts_text(f)
+        name = clip(f["path"], width - 3 - shown(plain), tail=True)
+        gap = " " * max(width - 2 - shown(name) - shown(plain), 1)
+        if i == sel:
+            rows.append(("\x1b[1;97m▶ %s\x1b[0m%s%s" % (name, gap, coloured), SEL_BG))
+        else:
+            rows.append(("  %s%s%s" % (name, gap, coloured), BG))
     return rows
 
 
-STATE_STYLE = {"idle": "1;32", "working": "1;33", "blocked": "1;31"}
-STATE_MARK = {"idle": "○", "working": "●", "blocked": "!"}
-
-
-def body(state, tick):
-    # The time, then the Claude agent's state; working spins.
-    clock = "\x1b[%sm%s\x1b[0m" % (TITLE, time.strftime("%H:%M"))
-    if not state or state == "unknown":
-        return [clock + "  \x1b[%sm· no agent\x1b[0m" % DIM]
-    mark = SPINNER[tick % len(SPINNER)] if state == "working" else STATE_MARK.get(state, "·")
-    return [clock + "  \x1b[%sm%s %s\x1b[0m" % (STATE_STYLE.get(state, "1"), mark, state)]
-
-
-# The pane's ground: a grey a step lighter than the conversation's, kept under
-# every row (each reset restores it, and the erase to the line end paints it).
-BG = "48;5;235"
-
-
-def edged(rows, cols, height):
-    # One line down the left edge, parting the pane from the conversation.
-    edge = "\x1b[%s;%sm│\x1b[0m " % (BG, DIM)
-    rows = rows[:height] + [""] * max(height - len(rows), 0)
-    ground = "\x1b[0;%sm" % BG
-    # Pad with spaces to the pane's width: herdr does not paint an erased line
-    # end with the current background, so the grey would stop at the text.
-    return [ground + (edge + r).replace("\x1b[0m", ground) + " " * max(cols - shown(edge + r), 0)
-            for r in rows]
+def paint(row, cols):
+    # One line down the left edge, then the row on its own background, padded
+    # with spaces to the pane's width: herdr does not paint an erased line end
+    # with the current background, so the colour would stop at the text.
+    words, bg = row
+    ground = "\x1b[0;%sm" % bg
+    return ("\x1b[0;%s;%sm│ " % (BG, DIM) + ground + words.replace("\x1b[0m", ground) +
+            " " * max(cols - 2 - shown(words), 0))
 
 
 def shown(row):
     # Display columns of a row, escape sequences left out.
     return sum(cells(c) for c in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row))
+
+
+HINT = "↑↓ 選ぶ  f 全体/差分  n/p 変更  j/k 行  q 閉じる"
+
+
+def frame(view, cols, height):
+    # The whole pane as painted lines. view: top, files, sel, lines, whole, off.
+    width = max(cols - 2, 10)
+    dim = lambda s: ("\x1b[%sm%s\x1b[0m" % (DIM, s), BG)
+    files = view["files"]
+    if view["top"] is None or not files:
+        rows = [dim("git の外" if view["top"] is None else "差分なし")]
+        return [paint(r, cols) for r in rows + [("", BG)] * max(height - len(rows), 0)][:height], 0
+    f = files[view["sel"]]
+    top = [dim("%d ファイル  +%d -%d" % (len(files), sum(x["add"] for x in files),
+                                       sum(x["del"] for x in files)))]
+    top += list_rows(files, view["sel"], width)
+    top.append(dim("─" * width))
+    mode = "［全体］" if view["whole"] else "［差分］"
+    top.append(("\x1b[1;97m%s\x1b[0m \x1b[33m%s\x1b[0m" % (clip(f["path"], width - 9, tail=True), mode), BG))
+    top.append(("", BG))
+    room = max(height - len(top) - 1, 1)
+    if f["binary"]:
+        rows, marks = [dim("バイナリ")], []
+    elif view["lines"] is None:
+        rows, marks = [dim("大きいので出さない")], []
+    else:
+        rows, marks = body_rows(view["lines"], view["whole"], width)
+    limit = max(len(rows) - room, 0)
+    off = min(max(view["off"], 0), limit)
+    shown_rows = rows[off:off + room]
+    shown_rows += [("", BG)] * (room - len(shown_rows))
+    foot = dim(clip("%d-%d/%d  %s" % (min(off + 1, len(rows)), min(off + room, len(rows)),
+                                      len(rows), HINT), width))
+    return [paint(r, cols) for r in (top + shown_rows + [foot])[:height]], limit
+
+
+def keys(data):
+    # The key names in what the terminal sent.
+    out, i = [], 0
+    while i < len(data):
+        if data[i:i + 3] in (b"\x1b[A", b"\x1bOA"):
+            out.append("up")
+            i += 3
+        elif data[i:i + 3] in (b"\x1b[B", b"\x1bOB"):
+            out.append("down")
+            i += 3
+        elif data[i:i + 1] == b"\x1b":
+            # Another escape sequence: skip to its final letter.
+            i += 1
+            while i < len(data) and not (data[i:i + 1].isalpha() and data[i - 1:i] != b"\x1b"):
+                i += 1
+            i += 1
+        else:
+            out.append(data[i:i + 1].decode("latin-1"))
+            i += 1
+    return out
 
 
 def panel(pid):
@@ -265,33 +441,74 @@ def panel(pid):
     try:
         tty.setraw(fd)
         sys.stdout.write("\x1b[?1049h\x1b[?25l")
-        state, session, flow, due, last = "", "", None, 0.0, None
+        view = {"top": None, "files": [], "sel": 0, "lines": [], "whole": True, "off": 0}
+        path, manual, jump, due, last = "", False, True, 0.0, None
         while True:
             if time.time() >= due:
                 try:
                     pane = herdr("pane", "get", pid).get("pane") or {}
                 except HerdrError:
                     pane = {}
-                state = text(pane.get("agent_status"))
-                session = text((pane.get("agent_session") or {}).get("value"))
-                flow = read_flow(session)
+                top, files = changed(text(pane.get("foreground_cwd")) or text(pane.get("cwd")))
+                names = [f["path"] for f in files]
+                # Follow the newest change until the user chooses a file.
+                want = path if manual and path in names else (names[0] if names else "")
+                if want != path:
+                    path, jump = want, True
+                    manual = manual and bool(want)
+                sel = names.index(path) if path in names else 0
+                lines = file_lines(top, files[sel]) if files else []
+                view.update(top=top, files=files, sel=sel, lines=lines)
                 due = time.time() + REFRESH
             size = os.get_terminal_size()
-            rows = body(state, int(time.time() * 10)) + flow_rows(flow, size.columns - 3)
-            frame = edged(rows, size.columns, size.lines)
-            if frame != last:
-                sys.stdout.write("\x1b[H" + "\x1b[K\r\n".join(frame) + "\x1b[K\x1b[J")
+            if jump and view["files"] and view["lines"]:
+                # Start where the first change is, a few rows of the file above it.
+                marks = body_rows(view["lines"], view["whole"], max(size.columns - 2, 10))[1]
+                view["off"] = max(marks[0] - 3, 0) if marks and view["whole"] else 0
+            jump = False
+            out, limit = frame(view, size.columns, size.lines)
+            view["off"] = min(max(view["off"], 0), limit)
+            if out != last:
+                sys.stdout.write("\x1b[H" + "\r\n".join(out) + "\x1b[0m\x1b[J")
                 sys.stdout.flush()
-                last = frame
-            if select.select([fd], [], [], 0.1)[0]:
-                data = os.read(fd, 256)
-                if not data or data in (b"q", b"\x03"):
+                last = out
+            if not select.select([fd], [], [], 0.1)[0]:
+                continue
+            data = os.read(fd, 256)
+            if not data:
+                return 0
+            page = max(size.lines - LIST_ROWS - 6, 1)
+            for key in keys(data):
+                if key in ("q", "\x03"):
                     return 0
+                if key in ("up", "down") and view["files"]:
+                    n = len(view["files"])
+                    path = view["files"][(view["sel"] + (1 if key == "down" else -1)) % n]["path"]
+                    manual, jump, due = True, True, 0.0
+                    view["sel"] = [f["path"] for f in view["files"]].index(path)
+                    view["lines"] = file_lines(view["top"], view["files"][view["sel"]])
+                elif key == "f":
+                    view["whole"], jump = not view["whole"], True
+                elif key in ("n", "p") and view["lines"]:
+                    marks = body_rows(view["lines"], view["whole"], max(size.columns - 2, 10))[1]
+                    here = view["off"] + (3 if view["whole"] else 0)
+                    nxt = ([m for m in marks if m > here] or marks[-1:]) if key == "n" else \
+                          ([m for m in reversed(marks) if m < here] or marks[:1])
+                    if nxt:
+                        view["off"] = max(nxt[0] - (3 if view["whole"] else 0), 0)
+                elif key in ("j", "k"):
+                    view["off"] += 1 if key == "j" else -1
+                elif key in (" ", "b"):
+                    view["off"] += page if key == " " else -page
+                elif key == "g":
+                    view["off"] = 0
+                elif key == "G":
+                    view["off"] = limit
     except KeyboardInterrupt:
         return 0
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
-        sys.stdout.write("\x1b[?25h\x1b[?1049l")
+        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
 
 
