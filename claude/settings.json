@@ -324,11 +324,6 @@
           {
             "type": "command",
             "command": "\"${HOME}/.claude/hooks/discord-relay.sh\""
-          },
-          {
-            "type": "command",
-            "command": "bash \"${HOME}/dotfiles/bin/distill-record-sweep\" --kick",
-            "timeout": 10
           }
         ]
       }
@@ -341,18 +336,6 @@
             "command": "\"${HOME}/.claude/hooks/stop-failure-handler.sh\"",
             "timeout": 15,
             "async": true
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${HOME}/.claude/hooks/distill-record.sh\"",
-            "timeout": 20
           }
         ]
       }

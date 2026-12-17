@@ -76,8 +76,7 @@ claude_ref_hits() {
 @test "settings.json の hook は ~/dotfiles を経由しない" {
   [ "$(claude_ref_hits '${HOME}/dotfiles/claude/hooks')" -eq 0 ]
   [ "$(claude_ref_hits '~/dotfiles/claude/hooks')" -eq 0 ]
-  jq -r '.. | .command? // empty' "$REPO_DIR/claude/settings.json" \
-    | grep -qF '${HOME}/.claude/hooks/distill-record.sh'
+  [ "$(jq -r '.. | .command? // empty' "$REPO_DIR/claude/settings.json" | grep -c distill)" -eq 0 ]
 }
 
 @test "handover-lib は ~/.claude から読み込む" {
