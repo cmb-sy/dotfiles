@@ -140,9 +140,9 @@ warning() { printf '\342\232\240\357\270\217'; }
 # faint <text>: <text> drawn faint (SGR 2), as Claude Code draws a suggestion.
 faint() { printf '\033[0m\033[2m%s\033[0m' "$1"; }
 
-# dxp_repo: the workspace "dxp" is Resily/dxp, as with the user's checkout,
+# dxp_repo: the workspace "dxp" is acme/dxp, as with the user's checkout,
 # which has no origin remote.
-dxp_repo() { printf '%s\n' 'dxp  Resily/dxp' > "$HERDR_ISSUES_REPOS"; }
+dxp_repo() { printf '%s\n' 'dxp  acme/dxp' > "$HERDR_ISSUES_REPOS"; }
 
 # dxp_status <written_at> <entries>: the dxp sync's state file, its issues
 # object holding <entries> ('"2214": {"label": "相手待ち", "detail": "…"}, …').
@@ -579,7 +579,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|#12 (2タブ)|【作業中】|1分前|前半 — o/a の題 12"
 }
 
-@test "Resily/dxp の行は状態ファイルの札と中身を出し、札ごとに色を分ける" {
+@test "acme/dxp の行は状態ファイルの札と中身を出し、札ごとに色を分ける" {
   dxp_repo
   dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR #2543 のレビュー"},
     "2215": {"label": "未着手", "detail": "#2214 が先"}, "2216": {"label": "未着手"},
@@ -589,12 +589,12 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 3 4 5; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【相手待ち】|1分前|PR #2543 のレビュー|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|【未着手】|2分前|#2214 が先|Resily/dxp の題 2215"
-  states | grep -qxF "|#2216|【未着手】|3分前|Resily/dxp の題 2216"
-  states | grep -qxF "|#2217|【済み】|4分前|Resily/dxp の題 2217"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR #2543 のレビュー|acme/dxp の題 2214"
+  states | grep -qxF "|#2215|【未着手】|2分前|#2214 が先|acme/dxp の題 2215"
+  states | grep -qxF "|#2216|【未着手】|3分前|acme/dxp の題 2216"
+  states | grep -qxF "|#2217|【済み】|4分前|acme/dxp の題 2217"
   # 作業中 for the sync with its Claude idle is the user's move.
-  states | grep -qxF "|#2218|【あなた待ち】|5分前|画面の文言を直す|Resily/dxp の題 2218"
+  states | grep -qxF "|#2218|【あなた待ち】|5分前|画面の文言を直す|acme/dxp の題 2218"
   run tty_once
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -qF $'\e[33m【相手待ち】'
@@ -606,7 +606,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   printf '%s' "$output" | grep -qF $'\e[1;31m画面の文言を直す\e[0m'
 }
 
-@test "状態ファイルは Resily/dxp の行だけに使い、【作業中】と【あなた待ち】のほうを先にする" {
+@test "状態ファイルは acme/dxp の行だけに使い、【作業中】と【あなた待ち】のほうを先にする" {
   dxp_repo
   repo ra o/a
   dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー"},
@@ -619,8 +619,8 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s3 180
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【作業中】|1分前|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|【あなた待ち】|2分前|「続きをお願い」|Resily/dxp の題 2215"
+  states | grep -qxF "|#2214|【作業中】|1分前|acme/dxp の題 2214"
+  states | grep -qxF "|#2215|【あなた待ち】|2分前|「続きをお願い」|acme/dxp の題 2215"
   # Another repository's #12 is not dxp's issue 12.
   states | grep -qxF "|#12|【指示待ち】|3分前|ログイン修正 — o/a の題 12"
 }
@@ -637,9 +637,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   # What to do is cut at its column's 24 columns.
-  states | grep -qxF "|#2214|【あなた待ち】|1分前|stg の確認結果を issue …|Resily/dxp の題 2214"
-  states | grep -qxF "|#2215|【作業中】|2分前|Resily/dxp の題 2215"
-  states | grep -qxF "|#2216|【あなた待ち】|3分前|画面を直す|Resily/dxp の題 2216"
+  states | grep -qxF "|#2214|【あなた待ち】|1分前|stg の確認結果を issue …|acme/dxp の題 2214"
+  states | grep -qxF "|#2215|【作業中】|2分前|acme/dxp の題 2215"
+  states | grep -qxF "|#2216|【あなた待ち】|3分前|画面を直す|acme/dxp の題 2216"
 }
 
 @test "状態ファイルが 1 時間より古ければ、dxp の見出しに（同期 n 時間前）を添える" {
@@ -651,14 +651,14 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   dxp_status $((NOW - 3600)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|acme/dxp の題 2214"
   [ "$(heads)" = "dxp" ]
   dxp_status $((NOW - 3601)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
   [ "$(heads)" = "dxp  （同期 1 時間前）" ]
-  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|Resily/dxp の題 2214"
-  states | grep -qxF "|#2216|【未着手】|2分前|Resily/dxp の題 2216"
+  states | grep -qxF "|#2214|【相手待ち】|1分前|PR のレビュー|acme/dxp の題 2214"
+  states | grep -qxF "|#2216|【未着手】|2分前|acme/dxp の題 2216"
   dxp_status $((NOW - 3 * 3600 - 3599)) "$entries"
   run "$CMD" --once
   [ "$status" -eq 0 ]
@@ -685,19 +685,19 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "body=$body"
     [ "$status" -eq 0 ]
     [ -z "$stderr" ]
-    states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
+    states | grep -qxF "|#2214|【指示待ち】|1分前|acme/dxp の題 2214"
   done
   rm -f "$HERDR_ISSUES_STATUS_FILE"
   run --separate-stderr "$CMD" --once
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【指示待ち】|1分前|acme/dxp の題 2214"
   # A directory where the file should be cannot be read.
   mkdir "$HERDR_ISSUES_STATUS_FILE"
   run --separate-stderr "$CMD" --once
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  states | grep -qxF "|#2214|【指示待ち】|1分前|Resily/dxp の題 2214"
+  states | grep -qxF "|#2214|【指示待ち】|1分前|acme/dxp の題 2214"
 }
 
 @test "dxp の節は あなた待ち・作業中・相手待ち・未着手・指示待ち・済み の順に並べ、同じ札の中と節の位置は今までどおり" {
@@ -773,7 +773,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -q "^|gamma|【指示待ち】|3分前"
 }
 
-@test "Resily/dxp のタブは今日動いていなくても出し、ほかの節は今日の行だけのまま" {
+@test "acme/dxp のタブは今日動いていなくても出し、ほかの節は今日の行だけのまま" {
   dxp_repo
   state "$(ws w1 dxp),$(ws w2 🤖app)" "$(tab w1:t1 2214),$(tab w1:t2 'dxp の調べもの'),$(tab w2:t1 alpha),$(tab w2:t2 beta)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w2:t1 idle s3),$(ag w2:t2 idle s4)"
@@ -783,7 +783,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s4 $((2 * DAY))
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  cells | grep -qxF "|#2214|3日前|Resily/dxp の題 2214"
+  cells | grep -qxF "|#2214|3日前|acme/dxp の題 2214"
   # A tab without an issue number in the dxp workspace is a dxp tab too.
   cells | grep -qxF "|dxp の調べもの|5日前"
   cells | grep -qxF "|alpha|1分前"
@@ -821,10 +821,10 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' \
     '|#2501|【相手待ち】|−|#2214 が先|通知の文面を直す' \
     '|#2544|【未着手】|−|古い API を消す' \
-    '|#2545|【未着手】|−|Resily/dxp の題 2545' \
+    '|#2545|【未着手】|−|acme/dxp の題 2545' \
     '|#2497|【済み】|−|帳票の文字化け')" ]
   # A title from the state file needs no gh lookup.
-  [ "$(cat "$TEST_TMPDIR/gh-calls")" = "issue view 2545 --repo Resily/dxp --json title" ]
+  [ "$(cat "$TEST_TMPDIR/gh-calls")" = "issue view 2545 --repo acme/dxp --json title" ]
 }
 
 @test "タブの無い課題の行はカーソルが止まるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
@@ -858,7 +858,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 4; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  states | grep -qxF "|#2541|【指示待ち】|1分前|Resily/dxp の題 2541"
+  states | grep -qxF "|#2541|【指示待ち】|1分前|acme/dxp の題 2541"
   states | grep -q "^|#2542|【あなた待ち】|2分前|「続きをお願い」|"
   ! printf '%s' "$output" | grep -qF '#2543'
   ! printf '%s' "$output" | grep -qF '優先待ち'
@@ -901,7 +901,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   [ "$(order '#2[0-9]+')" = "#2214 #2544 #2600 #2413 " ]
   # A dxp tab the file knows nothing of stays as it was.
-  states | grep -qxF "|#2600|【指示待ち】|3分前|Resily/dxp の題 2600"
+  states | grep -qxF "|#2600|【指示待ち】|3分前|acme/dxp の題 2600"
   # The other repository's #2413 is not dxp's.
   states | grep -qxF "|#2413|【指示待ち】|4分前|別の課題 — o/a の題 2413"
   # Nothing handed over is left to count as stale either.
@@ -1801,7 +1801,7 @@ for r in json.load(sys.stdin):
   ! printf '%s\n' "$output" | grep -q 'タブがありません'
   states | grep -q '^|#2418|【あなた待ち】|1分前|'
   # A number the file does not list stays outside dxp.
-  ! states | grep -q '^|#2999|.*Resily/dxp'
+  ! states | grep -q '^|#2999|.*acme/dxp'
 }
 
 @test "状態ファイルが相手待ちなら、判断を求める見出しや未送信の入力があっても【相手待ち】にし、blocked だけは許可待ちにする" {

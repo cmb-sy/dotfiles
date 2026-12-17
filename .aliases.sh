@@ -127,7 +127,9 @@ _claude_build_default_flags() {
   # Every session loads the mods kept in claude/mods (the coloured report, the
   # progress pane's flow tool); --plugin-dir also reloads one when it is saved.
   local mod
-  for mod in "${DOTFILES:-${HOME}/dotfiles}/claude/mods"/*/(N); do
+  # No mods must not be an error: zsh's nomatch would abort the launcher.
+  [ -n "${ZSH_VERSION:-}" ] && setopt localoptions nullglob
+  for mod in "${DOTFILES:-${HOME}/dotfiles}/claude/mods"/*/; do
     [ -f "${mod}.claude-plugin/plugin.json" ] && _claude_default_flags+=(--plugin-dir "${mod%/}")
   done
 }

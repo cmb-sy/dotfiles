@@ -35,7 +35,7 @@
 # suggestion Claude Code puts in an empty box), 【あなた待ち】許可待ち while one
 # is blocked, 【あなた待ち】判断の依頼 while an idle one's last reply heading asks
 # for a decision ("## 【要判断】" or "## ⚠️"), 【相手待ち】 while an idle
-# one's last reply heading is "## 【相手待ち】", else for an issue of Resily/dxp
+# one's last reply heading is "## 【相手待ち】", else for an issue of the dxp repository
 # the tag the dxp sync wrote (its 作業中 is 【あなた待ち】 when no Claude on
 # the issue works, and its 相手待ち holds over unsent text and a decision asked,
 # giving way only to a working or blocked Claude; a label it does not know is
@@ -49,9 +49,9 @@
 # the issue's title as dxp-sync shortens it out to the edge (Claude's last
 # words only when the file has no title); the heading says how old the file is.
 # Rows and repositories go newest first, except that a repository holding
-# Resily/dxp issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
+# The dxp repository's issues orders its rows by tag (あなた待ち, 作業中, 相手待ち,
 # 未着手, 指示待ち, 済み), newest first within a tag;
-# rows the user marked 🟢 and the rows of Resily/dxp always show, and the
+# rows the user marked 🟢 and the rows of the dxp repository always show, and the
 # rest show only if they moved today; the others collapse into one count.
 # Tabs without a Claude agent and the board's own tab are left out.
 #
@@ -123,11 +123,12 @@ CACHE = os.environ.get("HERDR_ISSUES_CACHE") or os.path.join(HOME, ".cache", "he
 # The user's markers, "<marker><TAB><meaning>" per line (bin/lib/herdr-marks.sh).
 MARKS_FILE = os.environ.get("HERDR_MARKS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "marks.tsv")
-# What the dxp sync (the dxp-sync skill) last saw of each Resily/dxp issue:
+# What the dxp sync (the dxp-sync skill) last saw of each issue of the dxp repository:
 # {"written_at": epoch, "issues": {"<number>": {"label": tag, "detail": text}}}.
 STATUS_FILE = os.environ.get("HERDR_ISSUES_STATUS_FILE") or os.path.join(
     HOME, ".local", "state", "herdr", "dxp-status.json")
-DXP_REPO = "Resily/dxp"
+# The repository the dxp sync tracks: the one REPOS maps the workspace "dxp" to
+# (set after repo_map below); empty when none is mapped.
 SYNC_TAGS = ("あなた待ち", "作業中", "相手待ち", "未着手", "済み")
 # What dxp-sync strips from an issue title for its plain title: leading
 # "[試験]", "【DXP】", "#13957" marks, and a trailing "_a_12" test number.
@@ -571,6 +572,9 @@ def repo_map():
     return out
 
 
+DXP_REPO = repo_map().get("dxp", "")
+
+
 def repo_of(cwd):
     # "owner/name" of the origin remote of cwd, or None.
     if not cwd:
@@ -835,8 +839,8 @@ def build(t, me):
                 or mapped.get(names.get(wid) or "")
         # Tabs on the same issue of the same repository share a row.
         key = (repo or "workspace " + wid, number) if number else ("tab", tid)
-        # A dxp tab is one on a Resily/dxp issue, or any tab of a workspace mapped to it.
-        dxp = (repo or mapped.get(names.get(wid) or "")) == DXP_REPO
+        # A dxp tab is one on an issue of the dxp repository, or any tab of a workspace mapped to it.
+        dxp = bool(DXP_REPO) and (repo or mapped.get(names.get(wid) or "")) == DXP_REPO
         groups.setdefault(key, []).append({
             "tab": tid,
             "label": plain(label),
@@ -865,7 +869,8 @@ def build(t, me):
         rows.append(dict(lead, last=max(known) if known else None, count=len(group),
                          status=busiest(e["status"] for e in group),
                          agents=[a for e in group for a in e["agents"]]))
-    status = dxp_status(t)
+    # Without a mapped dxp repository the sync's file names nothing on the board.
+    status = dxp_status(t) if DXP_REPO else {"issues": {}, "titles": {}, "prs": {}, "handed": set(), "note": ""}
     sync, titled = status["issues"], status["titles"]
     # A tab whose repository is unknown (its Claude runs outside a checkout,
     # e.g. ~/develop/dxp) is on the dxp issue the sync's file lists.
@@ -878,7 +883,7 @@ def build(t, me):
     rows = [r for r in rows if not (r["dxp"] and r["number"] in status["handed"])]
     have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
     home = next((w for w, repo in mapped.items() if repo == DXP_REPO), None) \
-        or next((r["ws"] for r in rows if r["dxp"]), None) or DXP_REPO.split("/")[1]
+        or next((r["ws"] for r in rows if r["dxp"]), None) or DXP_REPO.split("/")[-1]
     # Every dxp row sits under one heading, whichever workspace holds its tab.
     for r in rows:
         if r["dxp"]:
@@ -1111,7 +1116,7 @@ def heading(r, named):
 def sections(rows):
     # [(heading, rows)]: labels in their registered order, then repositories
     # newest first; rows inside a heading newest first, but in one holding
-    # Resily/dxp issues by URGENCY first. A row under a label shows its repository.
+    # The dxp repository's issues by URGENCY first. A row under a label shows its repository.
     by, named = {}, groups()
     for r in rows:
         name = heading(r, named)
@@ -1128,7 +1133,7 @@ def sections(rows):
         min(map(newest, item[1]))))
     # Only now: a section takes its place by its newest row, not its most urgent one.
     for _, group in out:
-        if any(r["repo"] == DXP_REPO for r in group):
+        if DXP_REPO and any(r["repo"] == DXP_REPO for r in group):
             group.sort(key=lambda r: URGENCY.index(r["tag"]))
     return out
 
