@@ -37,6 +37,8 @@ SKIP_PATHS = [
     r"\.env\.example$",
     r"SKILL\.md$",
     r"/test[s_]?/.*\.(py|js|ts|rb|go)$",
+    # npm の lock。integrity のハッシュ（sha512-＋数字）が郵便番号の形に当たる
+    r"(?:^|/)package-lock\.json$",
 ]
 
 # Paths where ONLY the quasi-identifier combination check is skipped.
