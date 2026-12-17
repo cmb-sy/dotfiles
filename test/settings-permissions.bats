@@ -97,22 +97,11 @@ EOF
   done
 }
 
-# bypassPermissions は意図的な選択であり、事故ではない。自動セキュリティレビューが
-# 定期的に「auto へ戻せ」と指摘するが、その提案のうち「broad な Bash(rm:*) 等を allow
-# から外す」は本構成では無意味である。bypassPermissions では allow リスト自体が参照
-# されないため、外してもリスクは変わらない。
-#
-# 実際に効いている防御は permission mode と独立に動く層のほう:
-#   - pii-guard.py (PreToolUse: Write|Edit|Bash)
-#   - 破壊的コマンドの PreToolUse ブロッカー (rm -rf の / ~ $HOME を行末アンカーで拒否)
-#   - deny 11 件 (sops / op / ssh / scp / force push / reset --hard / clean -fdx / sudo rm)
-#
-# ただしこれらは前置一致と正規表現であって境界ではない。真の隔離境界が要るなら
-# issue #8 (OCI 無料枠に inbound 全閉じの Claude 常駐サーバーを立てる) が答えで、
-# 設計と実装は済んでおり実機構築だけが残っている。モードを変えるならそちらが先。
-@test "bypassPermissions is still the default mode" {
+# The default mode is auto: the classifier reviews each action, and the
+# PreToolUse guards (pii-guard, destructive-command blocker) still run first.
+@test "auto is the default mode" {
   run jq -r '.permissions.defaultMode' "$SETTINGS"
-  [ "$output" = "bypassPermissions" ]
+  [ "$output" = "auto" ]
 }
 
 # deny は前方一致なので、動詞だけの広いパターンは日常操作を止めてしまう。

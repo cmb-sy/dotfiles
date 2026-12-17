@@ -70,6 +70,7 @@ show_herdr() {
   kv "Cmd+Ctrl+Right"     "Time and Claude state pane"
   kv "Cmd+Ctrl+Shift+Left"  "Widen the right pane"
   kv "Cmd+Ctrl+Shift+Right" "Narrow the right pane"
+  kv "Cmd+Opt+Enter"      "Move the cursor into the right pane and back"
   kv "Cmd+Ctrl+C"         "Next dark background colour"
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories"
 }

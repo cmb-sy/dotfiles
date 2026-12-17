@@ -127,7 +127,7 @@ _claude_build_default_flags() {
   # Every session loads the mods kept in claude/mods (the coloured report, the
   # progress pane's flow tool); --plugin-dir also reloads one when it is saved.
   local mod
-  for mod in "$HOME/dotfiles/claude/mods"/*/; do
+  for mod in "${DOTFILES:-${HOME}/dotfiles}/claude/mods"/*/(N); do
     [ -f "${mod}.claude-plugin/plugin.json" ] && _claude_default_flags+=(--plugin-dir "${mod%/}")
   done
 }

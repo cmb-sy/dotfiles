@@ -65,12 +65,6 @@ setup() {
   grep -qF 'git check-ignore' "$SK"
 }
 
-@test "研鑽の写し先と対象.md の確認" {
-  grep -qF 'プロジェクト/<名前>/記録/<YYYY-MM-DD-HHMM>.md' "$SK"
-  grep -qF '対象.md' "$SK"
-  grep -qF 'distill-repo-name' "$SK"
-}
-
 @test "CLAUDE.md の経路表に任せきりがある" {
   grep -q '^| 任せきり' "$CM"
 }

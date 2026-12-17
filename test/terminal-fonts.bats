@@ -30,6 +30,8 @@ configured_families() {
   missing=0
   while IFS= read -r family; do
     [ -z "$family" ] && continue
+    # Bundled with macOS, so no cask installs them.
+    case "$family" in "SF Mono"|"Hiragino Kaku Gothic ProN") continue ;; esac
     # First word, lowercased, hyphen-insensitive: Monaspace, HackGen, FiraCode.
     key=$(printf '%s' "$family" | awk '{print tolower($1)}')
     casks=$(grep -E "^cask 'font-" "$REPO_DIR/Brewfile" | tr -d "\-'")
