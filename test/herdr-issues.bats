@@ -185,7 +185,7 @@ print(json.dumps(line, ensure_ascii=False))' "$2" "$(iso $((NOW - DAY)))" "${3:-
 # The agent state and the tag (【作業中】…) are left out; their own tests read them with states.
 cells() {
   printf '%s\n' "$output" | sed -E 's/  +/|/g' \
-    | sed -E 's/\|【(作業中|あなた待ち|相手待ち|未着手|済み|指示待ち)】[^|]*//'
+    | sed -E 's/\|【(作業中|あなた待ち|サブエージェント待ち|相手待ち|未着手|済み|指示待ち)】[^|]*//'
 }
 states() { printf '%s\n' "$output" | sed -E 's/  +/|/g'; }
 
@@ -769,6 +769,23 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   run "$CMD" --once
   [ "$status" -eq 0 ]
   states | grep -q "^|alpha|【相手待ち】|1分前"
+  states | grep -q "^|beta|【作業中】|2分前"
+  states | grep -q "^|gamma|【指示待ち】|3分前"
+}
+
+@test "idle のペインの最後の札が【サブエージェント待ち】なら【サブエージェント待ち】にする" {
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 working s2),$(ag w1:t3 idle s3)"
+  reply s1 '`【サブエージェント待ち】`'
+  reply s2 '`【サブエージェント待ち】`'
+  reply s3 '`【サブエージェント待ち】`'
+  reply s3 '`【完了】`'
+  log_at s1 60
+  log_at s2 120
+  log_at s3 180
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q "^|alpha|【サブエージェント待ち】|1分前"
   states | grep -q "^|beta|【作業中】|2分前"
   states | grep -q "^|gamma|【指示待ち】|3分前"
 }

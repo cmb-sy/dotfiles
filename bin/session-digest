@@ -1,0 +1,80 @@
+#!/bin/bash
+# Write the herdr board (herdr-issues --json: one row per tab or issue, with its
+# tag, repository, issue and the last reply's conclusion) to a markdown table
+# in the Obsidian vault, and commit and push that one file, so an agent that
+# only reads GitHub (Claude Duet) knows what every Claude session is doing.
+#
+#   session-digest
+#
+# Only the tag and the one-line conclusion are written, never a conversation.
+# Times are absolute, so the same rows an hour later give the same table: then
+# nothing is written or committed. Only the digest is committed; anything else
+# staged in the vault stays staged. A rejected push is retried once after
+# `pull --rebase`.
+#
+# Overrides: SESSION_DIGEST_ISSUES (default herdr-issues beside this script),
+# SESSION_DIGEST_VAULT (default ~/develop/obsidian), SESSION_DIGEST_NOW (epoch).
+# Run hourly by launchd via macos/local.session-digest.plist.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+issues="${SESSION_DIGEST_ISSUES:-$here/herdr-issues}"
+vault="${SESSION_DIGEST_VAULT:-$HOME/develop/obsidian}"
+now="${SESSION_DIGEST_NOW:-$(date +%s)}"
+rel="08_PJ/_セッション状況.md"
+out="$vault/$rel"
+
+json="$("$issues" --json)"
+
+body="$(SESSION_DIGEST_NOW="$now" python3 -I -c '
+import json, os, sys, time
+rows = json.loads(sys.stdin.read())
+if not isinstance(rows, list):
+    sys.exit("session-digest: the list is not an array")
+now = int(os.environ["SESSION_DIGEST_NOW"])
+order = ["作業中", "サブエージェント待ち", "あなた待ち", "相手待ち", "未着手", "指示待ち", "済み"]
+
+def cell(v):
+    s = " ".join(str(v or "").split())
+    return s.replace("|", "\\|")
+
+def key(r):
+    tag = r.get("tag")
+    age = r.get("age_seconds")
+    return (order.index(tag) if tag in order else len(order), age is None, age or 0)
+
+print("| 札 | リポジトリ | 課題 | 結論 | 最終更新 |")
+print("|---|---|---|---|---|")
+for r in sorted((r for r in rows if isinstance(r, dict)), key=key):
+    repo, num, age = r.get("repo"), r.get("number"), r.get("age_seconds")
+    issue = ""
+    if isinstance(num, int) and not isinstance(num, bool):
+        issue = "[#%d](https://github.com/%s/issues/%d)" % (num, repo, num) if repo else "#%d" % num
+    when = time.strftime("%m/%d %H:%M", time.localtime(now - age)) if isinstance(age, int) else ""
+    cells = [cell(r.get("tag")), cell(repo), issue, cell(r.get("summary")), when]
+    print("|" + "|".join(" %s " % c if c else " " for c in cells) + "|")
+' <<<"$json")"
+
+head="# セッション状況
+
+Claude Code の開いているタブごとの状況。session-digest が 1 時間ごとに書き直す。手で編集しない。
+"
+
+old=""
+[ -f "$out" ] && old="$(sed '1,/^更新: /d' "$out")"
+if [ "$old" = "$body" ]; then
+  echo "変化なし"
+  exit 0
+fi
+
+mkdir -p "$(dirname "$out")"
+printf '%s\n更新: %s\n%s\n' "$head" "$(date -r "$now" '+%Y-%m-%d %H:%M')" "$body" > "$out"
+
+git -C "$vault" add -- "$rel"
+git -C "$vault" commit -q -m "session-digest: $(date -r "$now" '+%Y-%m-%d %H:%M')" -- "$rel"
+if ! git -C "$vault" push -q 2>/dev/null; then
+  git -C "$vault" pull -q --rebase --autostash
+  git -C "$vault" push -q
+fi
+echo "書き出した: $(($(grep -c '^|' "$out") - 2)) 行"
