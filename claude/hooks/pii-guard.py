@@ -37,7 +37,12 @@ SKIP_PATHS = [
     r"\.env\.example$",
     r"SKILL\.md$",
     r"/test[s_]?/.*\.(py|js|ts|rb|go)$",
-    # npm の lock。integrity のハッシュ（sha512-＋数字）が郵便番号の形に当たる
+]
+
+# Paths where ONLY the bare postal-code pattern (XXX-XXXX) is skipped.
+# An npm lock carries integrity hashes ("sha512-" followed by digits), which
+# match that pattern with no personal data present. Every other check still runs.
+POSTAL_SKIP_PATHS = [
     r"(?:^|/)package-lock\.json$",
 ]
 
@@ -90,6 +95,12 @@ def should_skip_path(file_path: str) -> bool:
     if not file_path:
         return False
     return any(re.search(p, file_path) for p in SKIP_PATHS)
+
+
+def should_skip_postal(file_path: str) -> bool:
+    if not file_path:
+        return False
+    return any(re.search(p, file_path) for p in POSTAL_SKIP_PATHS)
 
 
 def should_skip_combination(file_path: str) -> bool:
@@ -584,7 +595,8 @@ def run_scan(text: str, file_path: str = "") -> list[str]:
     findings.extend(check_credit_card(text))
     findings.extend(check_api_keys(text))
     findings.extend(check_credentials(text))
-    findings.extend(check_postal_code(text))
+    if not should_skip_postal(file_path):
+        findings.extend(check_postal_code(text))
     findings.extend(check_japanese_address(text))
     findings.extend(check_japanese_name(text))
     findings.extend(check_bank_account(text))

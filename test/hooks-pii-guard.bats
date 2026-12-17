@@ -367,3 +367,20 @@ sys.stdin = io.StringIO(sys.argv[2])
 sys.exit(pg.main())' "$GUARD" "$payload_commit"
   [ "$status" -eq 2 ]
 }
+
+@test "package-lock.json: integrity のハッシュ（郵便番号の形）では止めない" {
+  integ="sha512-""1234""AbCdEfGh=="
+  run run_guard "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/app/package-lock.json\",\"content\":\"integrity: ${integ}\"}}"
+  [ "$output" = "0" ]
+}
+
+@test "package-lock.json 以外では、同じ形を止める" {
+  integ="sha512-""1234""AbCdEfGh=="
+  run run_guard "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/app/notes.json\",\"content\":\"integrity: ${integ}\"}}"
+  [ "$output" = "2" ]
+}
+
+@test "package-lock.json でも、メールアドレスは止める" {
+  run run_guard "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/app/package-lock.json\",\"content\":\"author: ${addr}\"}}"
+  [ "$output" = "2" ]
+}
