@@ -754,6 +754,17 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   states | grep -qxF "|delta|【指示待ち】|4分前"
 }
 
+@test "状態ファイルがあなた待ち（PR の変更依頼）なら、Claude の最後の見出しが【相手待ち】でもあなた待ちにする" {
+  dxp_repo
+  dxp_status "$((NOW - 600))" '"2424": {"label": "あなた待ち", "detail": "PR #2551 の変更依頼"}'
+  state "$(ws w1 dxp)" "$(tab w1:t1 2424)" "$(ag w1:t1 idle s1)"
+  reply s1 '## 【相手待ち】 レビューを待っている'
+  log_at s1 60
+  run "$CMD" --once
+  [ "$status" -eq 0 ]
+  states | grep -q "^|#2424|【あなた待ち】|1分前|PR #2551 の変更依頼"
+}
+
 @test "idle のペインの最後の返答の見出しが【相手待ち】なら【相手待ち】にする" {
   state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 working s2),$(ag w1:t3 idle s3)"
@@ -822,7 +833,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$(order '#1[0-9]')" = "#11 #12 #13 " ]
 }
 
-@test "状態ファイルにありタブの無い課題も dxp の節に出し、題を短くして札の順にタブの行と並べる" {
+@test "状態ファイルにあってもタブの無い課題は行にしない（一覧はタブの一覧）" {
   dxp_repo
   dxp_status "$NOW" '"2214": {"label": "相手待ち", "detail": "PR のレビュー", "title": "ログインの不具合"},
     "2501": {"label": "相手待ち", "detail": "#2214 が先", "title": "[ワンプラ総合試験][FE] 通知の文面を直す_a_12"},
@@ -833,34 +844,9 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   log_at s1 60
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(rows | sed -E 's/  +/|/g')" = "$(printf '%s\n' \
-    '|#2541|【あなた待ち】|−|判断の依頼|並び順の確認' \
-    '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' \
-    '|#2501|【相手待ち】|−|#2214 が先|通知の文面を直す' \
-    '|#2544|【未着手】|−|古い API を消す' \
-    '|#2545|【未着手】|−|acme/dxp の題 2545' \
-    '|#2497|【済み】|−|帳票の文字化け')" ]
-  # A title from the state file needs no gh lookup.
-  [ "$(cat "$TEST_TMPDIR/gh-calls")" = "issue view 2545 --repo acme/dxp --json title" ]
-}
-
-@test "タブの無い課題の行はカーソルが止まるが、Enter とクリックでは「タブがありません」と出すだけで、d と g も効かない" {
-  dxp_repo
-  dxp_status "$NOW" '"2214": {"label": "相手待ち"}, "2501": {"label": "未着手", "title": "通知の文面を直す"}'
-  state "$(ws w1 dxp)" "$(tab w1:t1 2214)" "$(ag w1:t1 idle s1)"
-  log_at s1 60
-  # g runs herdr-mark, which calls the herdr on PATH: a fake one notes any call.
-  mkdir -p "$TEST_TMPDIR/path"
-  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/mark-calls"\nexit 1\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/path/herdr"
-  chmod +x "$TEST_TMPDIR/path/herdr"
-  export PATH="$TEST_TMPDIR/path:$PATH"
-  run board 24 100 "wait:通知の文面を直す" "cursor:#2214" key:j "cursor:#2501" 'key:\r' "wait:タブがありません" \
-    key:d key:d key:g "gone:タブがありません" "click:通知の文面を直す" "wait:タブがありません" key:k "cursor:#2214" 'key:\r' key:q
-  [ "${lines[0]}" = "status=0" ]
-  no_missed
-  [ "$(cat "$TEST_TMPDIR/calls")" = "agent focus w1:ps1" ]
-  [ ! -e "$TEST_TMPDIR/mark-calls" ]
-  [ "$(printf '%s\n' "$output" | grep -cF 'もう一度 d')" -eq 0 ]
+  [ "$(rows | sed -E 's/  +/|/g')" = '|#2214|【相手待ち】|1分前|PR のレビュー|ログインの不具合' ]
+  # A title from the state file needs no gh lookup, and no tabless issue is looked up.
+  [ ! -e "$TEST_TMPDIR/gh-calls" ]
 }
 
 @test "状態ファイルに知らない札（古い優先待ちなど）があっても落ちず、その課題は状態ファイルに無いものとして扱う" {
@@ -895,7 +881,6 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' dxp \
     "$(printf '  #2413  【相手待ち】  1分前  PR #2543 のレビュー%7sPR #2543【レビュー待ち】  利用停止した利用者のログイン後に 403 になる' '')" \
-    "$(printf '  #2501  【未着手】    −%6sとても長い中身がここに…%29s人事グループ権限の解除モーダル' '' '')" \
     '' app '  alpha  【指示待ち】  2分前')" ]
   # The title fills what the screen leaves and is cut there.
   run env COLUMNS=100 "$CMD" --once
@@ -916,7 +901,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
   for i in 1 2 3 4; do log_at "s$i" $((i * 60)); done
   run "$CMD" --once
   [ "$status" -eq 0 ]
-  [ "$(order '#2[0-9]+')" = "#2214 #2544 #2600 #2413 " ]
+  [ "$(order '#2[0-9]+')" = "#2214 #2600 #2413 " ]
   # A dxp tab the file knows nothing of stays as it was.
   states | grep -qxF "|#2600|【指示待ち】|3分前|acme/dxp の題 2600"
   # The other repository's #2413 is not dxp's.

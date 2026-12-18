@@ -880,20 +880,15 @@ def build(t, me):
     for r in rows:
         if r["number"] and not r["repo"] and r["number"] in sync:
             r.update(repo=DXP_REPO, origin=DXP_REPO, dxp=True)
-    # Every issue in the sync's file is a row, with a tab on it or without,
-    # in the section of the dxp tabs.
+    # The list is of tabs: an issue in the sync's file without a tab is not a row.
     # An issue handed over to someone else leaves the dxp section, tab or not.
     rows = [r for r in rows if not (r["dxp"] and r["number"] in status["handed"])]
-    have = {r["number"] for r in rows if r["repo"] == DXP_REPO}
     home = next((w for w, repo in mapped.items() if repo == DXP_REPO), None) \
         or next((r["ws"] for r in rows if r["dxp"]), None) or DXP_REPO.split("/")[-1]
     # Every dxp row sits under one heading, whichever workspace holds its tab.
     for r in rows:
         if r["dxp"]:
             r["ws"] = home
-    rows += [{"tab": None, "label": "", "marker": "", "last": None, "path": None, "pane": "",
-              "ws": home, "status": "", "number": n, "repo": DXP_REPO, "origin": DXP_REPO, "dxp": True, "agents": [],
-              "count": 0} for n in sorted(sync) if n not in have and n not in status["handed"]]
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
@@ -975,6 +970,10 @@ def decide(r, inputs, sync, written=None):
     asking = [a for a in agents if a["status"] in ("idle", "done") and last_tag(a["path"]) in ASK_TAGS]
     if asking:
         return "あなた待ち", "判断の依頼", newest_agent(asking)["pane"]
+    # GitHub says the move is the user's (a change requested on the PR): a Claude
+    # that last said it waits on someone does not override that.
+    if entry and entry[0] == "あなた待ち":
+        return entry[0], entry[1], r["pane"]
     # Claude said the next move is someone else's (a review, a reply, a merge).
     others = [a for a in agents if a["status"] == "idle" and last_tag(a["path"]) == WAIT_TAG]
     if others:
