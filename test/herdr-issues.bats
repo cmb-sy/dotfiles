@@ -2115,3 +2115,12 @@ layout_at() {
   n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls" 2>/dev/null) || n=0
   [ "$n" -eq 0 ]
 }
+
+@test "--sidebar は最初の読み込みが遅くても、すぐにタブの行と読み込み中を出す" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  export FAKE_SLOW_FILE="$TEST_TMPDIR/slow"
+  echo 2 > "$FAKE_SLOW_FILE"
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:読み込み中
+  no_missed
+}

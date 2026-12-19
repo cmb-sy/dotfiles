@@ -1778,6 +1778,12 @@ def live():
         threading.Thread(target=fetcher, daemon=True).start()
         if SIDEBAR:
             sidebar_settle()
+        # Until the first fetch lands (gh may take seconds) the sidebar shows
+        # its frame, so a new split never sits blank under the login banner.
+        if SIDEBAR and not fresh.wait(0.05):
+            loading = [([(" %s " % TABS[0], "1;7"), (" ", None), (" %s " % TABS[1], "90")], None),
+                       ([], None), ([("読み込み中…", "90")], None)]
+            write("\x1b[H\x1b[2J" + "\r\n".join(paint(p, True) for p, _ in loading))
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
