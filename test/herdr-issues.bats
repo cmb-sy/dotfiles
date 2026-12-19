@@ -65,7 +65,10 @@ EOF
 #!/bin/bash
 printf '%s\n---\n' "\$2" >> "$TEST_TMPDIR/osa-calls"
 # FAKE_OSA_CLOSED: how many sidebar splits the close script found.
-case "\$2" in *"close term"*) echo "\${FAKE_OSA_CLOSED:-0}" ;; esac
+case "\$2" in
+  *"close term"*) echo "\${FAKE_OSA_CLOSED:-0}" ;;
+  *"return id of s"*) echo "\${FAKE_OSA_ID:-DEAD-0000}" ;;
+esac
 exit "\${FAKE_OSA_EXIT:-0}"
 EOF
   chmod +x "$TEST_TMPDIR/herdr" "$TEST_TMPDIR/gh" "$TEST_TMPDIR/osascript"
@@ -2009,15 +2012,31 @@ for r in json.load(sys.stdin):
   [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
 }
 
-@test "--sidebar-toggle は開いた直後にもう一度押されても、2 つ目を開かない" {
+@test "--sidebar-toggle は開いた直後にもう一度押されたら、まだ題の無い分割を id で閉じ、2 つ目を開かない" {
+  export FAKE_OSA_ID=AAAA-1111
   run "$CMD" --sidebar-toggle
-  run "$CMD" --sidebar-toggle
+  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.id")" = "AAAA-1111" ]
+  # The sidebar has not started: no pid, and its split has no title yet.
+  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  grep -qF 'id of term is "AAAA-1111"' "$TEST_TMPDIR/osa-calls"
+  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+}
+
+@test "--sidebar-toggle は id の控えが古ければ、残った分割を片付けてから開く" {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  echo "BBBB-2222" > "$HERDR_ISSUES_CACHE/sidebar.id"
+  touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.id"
+  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
-  # Once the wait is over the key works again.
-  touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.opening"
+}
+
+@test "--sidebar-toggle は id の控えに AppleScript を壊す文字があっても取り除いて使う" {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  printf 'CC" then beep\n' > "$HERDR_ISSUES_CACHE/sidebar.id"
   run "$CMD" --sidebar-toggle
-  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 2 ]
+  grep -qF 'id of term is "CCebee"' "$TEST_TMPDIR/osa-calls"
 }
 
 @test "--sidebar-toggle は Ghostty を分けられなければ失敗を返す" {
@@ -2101,7 +2120,7 @@ layout_at() {
   echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
   for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
   layout_at 0
-  touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.opening"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
@@ -2146,16 +2165,35 @@ layout_at() {
   run "$CMD" --sidebar-toggle
   grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
-  rm -f "$HERDR_ISSUES_CACHE/sidebar.opening"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   echo 999 > "$HERDR_ISSUES_CACHE/sidebar.cell"
   run "$CMD" --sidebar-toggle
   grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
-  rm -f "$HERDR_ISSUES_CACHE/sidebar.opening"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   unset FAKE_LAYOUT HERDR_ACTIVE_PANE_ID
   run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   n=$(grep -c 'resize_split' "$TEST_TMPDIR/osa-calls") || n=0
   [ "$n" -eq 0 ]
   grep -qF 'split t direction left' "$TEST_TMPDIR/osa-calls"
+}
+
+@test "--sidebar は終わるとき自分の分割を閉じ、新しいサイドバーに代わられていれば閉じない" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha \
+    "exec:sh -c 'kill -TERM \$(cat $HERDR_ISSUES_CACHE/sidebar.pid)'"
+  [ "${lines[0]}" = "status=0" ]
+  grep -qF 'close term' "$TEST_TMPDIR/osa-calls"
+  # A newer sidebar's pid in the file: the old one leaves its split alone.
+  : > "$TEST_TMPDIR/osa-calls"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  newer=$!
+  # Only the sidebar under test: its pid, read before the newer one replaces it.
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha \
+    "exec:sh -c 'p=\$(cat $HERDR_ISSUES_CACHE/sidebar.pid); echo $newer > $HERDR_ISSUES_CACHE/sidebar.pid; kill -TERM \$p'"
+  kill "$newer" 2>/dev/null || true
+  n=$(grep -c 'close term' "$TEST_TMPDIR/osa-calls" 2>/dev/null) || n=0
+  [ "$n" -eq 0 ]
 }
