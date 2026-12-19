@@ -1910,6 +1910,32 @@ OSASCRIPT = os.environ.get("OSASCRIPT_BIN") or "osascript"
 # sidebar finds itself, and how it tells herdr's terminal from its own.
 SIDEBAR_TITLE = "herdr-sidebar"
 SIDEBAR_PID = os.path.join(CACHE, "sidebar.pid")
+# Pixels a column takes, as the last sidebar measured it: the next open
+# narrows its split by this before anything runs in it.
+SIDEBAR_CELL = os.path.join(CACHE, "sidebar.cell")
+CELL_DEFAULT = 8
+
+
+def herdr_columns():
+    # How wide herdr's terminal is, in columns: where its rightmost pane ends.
+    try:
+        pane = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID") \
+            or focused_pane()
+        if not pane:
+            return 0
+        rects = herdr("pane", "layout", "--pane", pane)["layout"]["panes"]
+        return max(int(r["rect"]["x"]) + int(r["rect"]["width"]) for r in rects)
+    except (HerdrError, KeyError, TypeError, ValueError):
+        return 0
+
+
+def cell_pixels():
+    try:
+        with open(SIDEBAR_CELL, encoding="ascii") as f:
+            px = int(f.read().strip())
+        return px if 3 <= px <= 40 else CELL_DEFAULT
+    except (OSError, ValueError):
+        return CELL_DEFAULT
 
 
 def osascript(script, wait=True):
@@ -2050,14 +2076,20 @@ def sidebar_toggle(script):
     except OSError:
         pass
     command = "/bin/zsh -lc %s" % shlex.quote("HERDR_ISSUES_SELF= exec %s --sidebar" % shlex.quote(script))
+    # Ghostty splits in half; the new split is narrowed at once, so it never
+    # shows half the window with only the login banner in it.
+    half = herdr_columns() // 2
+    narrow = ""
+    if half > SIDEBAR_WIDTH:
+        narrow = '  perform action "resize_split:left,%d" on s\n' % ((half - SIDEBAR_WIDTH) * cell_pixels())
     done = osascript("""tell application "Ghostty"
   set t to focused terminal of selected tab of front window
   set cfg to new surface configuration
   set command of cfg to "%s"
   set wait after command of cfg to false
-  split t direction left with configuration cfg
-  focus t
-end tell""" % command.replace("\\", "\\\\").replace('"', '\\"'))
+  set s to split t direction left with configuration cfg
+%s  focus t
+end tell""" % (command.replace("\\", "\\\\").replace('"', '\\"'), narrow))
     if done is None:
         print("herdr-issues: could not split the Ghostty window", file=sys.stderr)
         return 1
@@ -2080,6 +2112,12 @@ def sidebar_settle():
         _, cols, xpixel, _ = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))
     except OSError:
         return
+    if cols and xpixel:
+        try:
+            with open(SIDEBAR_CELL, "w", encoding="ascii") as f:
+                f.write(str(round(xpixel / cols)))
+        except OSError:
+            pass
     if cols > SIDEBAR_WIDTH and xpixel:
         osascript("""tell application "Ghostty"
   repeat with x in (every terminal of selected tab of front window)

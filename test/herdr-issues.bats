@@ -2128,3 +2128,34 @@ layout_at() {
   run "$CMD" --once
   printf '%s\n' "$output" | grep -qF 'o/a の題 12'
 }
+
+@test "--sidebar-toggle は分割を作ったその場で、herdr の幅の半分から SIDEBAR_WIDTH 桁まで詰める" {
+  layout_at 0
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":200}},{"pane_id":"w1:p2","rect":{"x":200,"width":38}}]}}}'
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  echo 10 > "$HERDR_ISSUES_CACHE/sidebar.cell"
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  # herdr is 238 columns: each half 119, less 34, at 10 pixels a column.
+  grep -qx '  perform action "resize_split:left,850" on s' "$TEST_TMPDIR/osa-calls"
+}
+
+@test "--sidebar-toggle は 1 桁の画素数の控えが無いか壊れていれば 8 を使い、herdr の幅が分からなければ詰めない" {
+  layout_at 0
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":134}}]}}}'
+  run "$CMD" --sidebar-toggle
+  grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  : > "$TEST_TMPDIR/osa-calls"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.opening"
+  echo 999 > "$HERDR_ISSUES_CACHE/sidebar.cell"
+  run "$CMD" --sidebar-toggle
+  grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  : > "$TEST_TMPDIR/osa-calls"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.opening"
+  unset FAKE_LAYOUT HERDR_ACTIVE_PANE_ID
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  n=$(grep -c 'resize_split' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
+  grep -qF 'split t direction left' "$TEST_TMPDIR/osa-calls"
+}
