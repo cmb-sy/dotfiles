@@ -21,7 +21,8 @@
 #                         restarting a stopped board; there is only ever one
 #   herdr-issues --sidebar
 #                         the live board narrowed for a left split: two lines
-#                         per row (marker and issue; tag and last activity)
+#                         per row (marker and issue; tag and last activity);
+#                         its spaces tab closes it and shows herdr's sidebar
 #   herdr-issues --sidebar-toggle
 #                         open that board in a Ghostty split on the left of
 #                         herdr, or close it; it stays put across herdr tabs
@@ -1279,15 +1280,8 @@ def table(rows, t, band=None):
     return lines
 
 
-# The key of the sidebar's tab line: a click on it switches the tab.
+# The key of the sidebar's tab line: a click on it opens herdr's spaces.
 TAB_ROW = "tabs"
-
-
-def switch_tab():
-    # spaces lists every row, 今日 only today's; a reload on new code keeps the tab.
-    TAB["now"] = TABS[(TABS.index(TAB["now"]) + 1) % len(TABS)]
-    SHOW["all"] = TAB["now"] == TABS[1]
-    os.environ["HERDR_ISSUES_TAB"] = TAB["now"]
 
 
 # Set by --sidebar: rows take two narrow lines for a pane on the left.
@@ -1320,48 +1314,12 @@ def sidebar_table(rows, t, band=None):
     return lines
 
 
-# herdr's own marks for an agent state, and their colours.
-SPACE_DOT = {"working": ("⠿", "33"), "blocked": ("●", "31"), "done": ("●", "36"),
-             "idle": ("○", "32")}
-# The same marks for a row's tag.
-TAG_DOT = {"作業中": ("⠿", "33"), "サブエージェント待ち": ("⠿", "33"), "あなた待ち": ("●", "31"),
-           "相手待ち": ("●", "36"), "未着手": ("·", "90"), "指示待ち": ("✓", "32"), "済み": ("✓", "90")}
-
-
-def spaces_table(rows, t, band=None):
-    # The spaces tab, laid out as herdr's sidebar: the workspaces with their
-    # branches, then every row, the ones waiting on the user first, a blank
-    # line after each.
-    room = max((band or SIDEBAR_WIDTH) - 4, 8)
-    lines = [([("spaces", "1;90")], None), ([], None)]
-    for wid, label, state, branch in SPACES["list"]:
-        dot, style = SPACE_DOT.get(state, ("·", "90"))
-        key = "ws:" + wid
-        lines.append(([(dot, style), (" ", None), (shorten(clean(label), room), "1")], key))
-        lines.append(([("  ", None), (shorten(clean(branch) or "−", room), "90")], key))
-        lines.append(([], None))
-    lines += [([("agents", "1;90")], None), ([], None)]
-    for r in sorted(rows, key=lambda r: (URGENCY.index(r["tag"]), -(r["last"] or 0))):
-        dot, style = TAG_DOT.get(r["tag"], ("·", "90"))
-        head = shorten(clean(r["ws"]), max(room // 2, 6))
-        rest = room - width(head) - 3
-        lines.append(([(dot, style), (" ", None), (head, "1"), (" · ", "90"),
-                       (shorten(r["marker"] + r["ident"], rest), "1")], r["key"]))
-        lines.append(([("  ", None), (r["tag"], TAG_STYLE[r["tag"]]), (" · ", "90"),
-                       (when(r["last"], t), "90")], r["key"]))
-        lines.append(([], None))
-    return lines
-
-
-# The sidebar's tab: 今日 (today's rows) or spaces (workspaces and every row).
+# The sidebar's tabs: 今日 is this list; spaces hands over to herdr's own sidebar.
 TABS = ["今日", "spaces"]
-TAB = {"now": TABS[1] if os.environ.get("HERDR_ISSUES_TAB") == TABS[1] else TABS[0]}
 
 
 def layout(rows, t, band=None):
-    if not SIDEBAR:
-        return table(rows, t, band)
-    return spaces_table(rows, t, band) if TAB["now"] == TABS[1] else sidebar_table(rows, t, band)
+    return sidebar_table(rows, t, band) if SIDEBAR else table(rows, t, band)
 
 
 def keys_in_order(lines):
@@ -1396,8 +1354,6 @@ def once():
     t = now()
     try:
         rows, stale = build(t, self_tab())
-        if SIDEBAR:
-            SPACES["list"] = spaces(rows)
     except HerdrError as e:
         print("herdr-issues: %s" % e, file=sys.stderr)
         return 0
@@ -1430,51 +1386,15 @@ def fetch_board(me):
     t = now()
     try:
         rows, stale = build(t, me)
-        if SIDEBAR:
-            SPACES["list"] = spaces(rows)
     except HerdrError as e:
         return t, [], 0, e
     return t, rows, stale, None
-
-
-# The sidebar's spaces tab: [(workspace id, label, herdr's agent state, branch)].
-SPACES = {"list": []}
-
-
-def branch_of(path):
-    if not path:
-        return ""
-    try:
-        p = subprocess.run(["git", "-C", path, "--no-optional-locks", "branch", "--show-current"],
-                           capture_output=True, encoding="utf-8", errors="replace", timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return p.stdout.strip() if p.returncode == 0 else ""
-
-
-def spaces(rows):
-    # herdr's workspaces in its own order, each with the branch of the first
-    # agent's working directory there (none without an agent).
-    where = {}
-    for a in entries("agents", "agent", "list"):
-        if a.get("cwd"):
-            where.setdefault(text(a.get("workspace_id")), text(a.get("cwd")))
-    out = []
-    for w in sorted(entries("workspaces", "workspace", "list"), key=lambda w: w.get("number") or 0):
-        label, wid = text(w.get("label")), text(w.get("workspace_id"))
-        if label == BOARD:
-            continue
-        out.append((wid, label, text(w.get("agent_status")), branch_of(where.get(wid))))
-    return out
 
 
 # The first list line on screen, kept between frames.
 VIEW = {"top": 0}
 # a switches the list between today's rows and every row.
 SHOW = {"all": os.environ.get("HERDR_ISSUES_ALL") == "1"}
-# The sidebar's spaces tab lists every row.
-if SIDEBAR and TAB["now"] == TABS[1]:
-    SHOW["all"] = True
 # Set when this file changes under a running board: it starts again on the new code.
 RELOAD = {"now": False}
 
@@ -1492,7 +1412,7 @@ def draw(data, size, chosen, armed=False, notice=None):
     if SIDEBAR:
         tabs = []
         for name in TABS:
-            tabs += [(" %s " % name, "1;7" if name == TAB["now"] else "90"), (" ", None)]
+            tabs += [(" %s " % name, "1;7" if name == TABS[0] else "90"), (" ", None)]
         screen = [(tabs + [(time.strftime("%H:%M", time.localtime(t)), "90")], TAB_ROW), ([], None)]
     else:
         screen = [([("issue 一覧", "1;4")] + top, None), ([], None)]
@@ -1915,8 +1835,11 @@ def live():
                     SHOW["all"] = not SHOW["all"]
                     wake.set()
                 elif event[0] == "tab" or event[0] == "click" and hits.get(event[1]) == TAB_ROW:
-                    switch_tab()
-                    wake.set()
+                    # spaces: herdr's own sidebar takes over and this split closes.
+                    herdr_sidebar(True)
+                    # Waited for: a detached osascript dies with this process.
+                    osascript(CLOSE_SIDEBARS)
+                    return 0
                 elif event[0] == "label" and chosen[0]:
                     row = row_of(chosen[0], board)
                     if row and row["tab"] and not row.get("dxp") and group_key(row):
@@ -1929,9 +1852,6 @@ def live():
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
-                    sidebar_hand_back()
-                elif event[0] == "click" and str(hits.get(event[1], "")).startswith("ws:"):
-                    herdr_call("workspace", "focus", hits[event[1]][3:])
                     sidebar_hand_back()
                 elif event[0] == "click" and event[1] in hits:
                     key = hits[event[1]]
@@ -2031,14 +1951,27 @@ HERDR_SIDEBAR_KEY = "csi:20;6~"
 def herdr_sidebar_shown():
     # Whether herdr's own sidebar takes room: its panes then start right of it.
     # None outside herdr or when herdr cannot say.
-    pane = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID")
-    if not pane:
-        return None
     try:
+        pane = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID") \
+            or focused_pane()
+        if not pane:
+            return None
         rects = herdr("pane", "layout", "--pane", pane)["layout"]["panes"]
         return min(int(r["rect"]["x"]) for r in rects) > 0
     except (HerdrError, KeyError, TypeError, ValueError):
         return None
+
+
+def focused_pane():
+    # A pane of the focused workspace's active tab: the sidebar runs outside
+    # herdr and has no pane of its own to ask about.
+    ws = next((w for w in entries("workspaces", "workspace", "list") if w.get("focused")), None)
+    if not ws:
+        return ""
+    tab = text(ws.get("active_tab_id"))
+    return next((text(p.get("pane_id")) for p in entries("panes", "pane", "list", "--workspace",
+                                                          text(ws.get("workspace_id")))
+                 if text(p.get("tab_id")) == tab), "")
 
 
 def herdr_sidebar(show):
@@ -2058,7 +1991,7 @@ end tell""" % (SIDEBAR_TITLE, HERDR_SIDEBAR_KEY))
 def sidebar_toggle(script):
     # The sidebar is a Ghostty split on the left of herdr's terminal, outside
     # herdr: switching herdr tabs neither moves it nor resizes a Claude pane.
-    # There is only ever one: any that exist are closed, else one opens.
+    # There is only ever one: a running one is closed, else one opens.
     import shlex
     try:
         if time.time() - os.stat(SIDEBAR_OPENING).st_mtime < OPENING_FOR:
@@ -2076,7 +2009,8 @@ def sidebar_toggle(script):
     if closed is None:
         print("herdr-issues: could not reach Ghostty", file=sys.stderr)
         return 1
-    if pid or closed != "0":
+    # A split left behind by a sidebar that has ended is cleared, then one opens.
+    if pid:
         herdr_sidebar(True)
         return 0
     try:
@@ -2085,18 +2019,21 @@ def sidebar_toggle(script):
             pass
     except OSError:
         pass
+    # Fold herdr's sidebar first: until the new split has its title, a key
+    # meant for herdr's terminal could land in the split instead.
+    herdr_sidebar(False)
     command = "/bin/zsh -lc %s" % shlex.quote("HERDR_ISSUES_SELF= exec %s --sidebar" % shlex.quote(script))
     done = osascript("""tell application "Ghostty"
   set t to focused terminal of selected tab of front window
   set cfg to new surface configuration
   set command of cfg to "%s"
+  set wait after command of cfg to false
   split t direction left with configuration cfg
   focus t
 end tell""" % command.replace("\\", "\\\\").replace('"', '\\"'))
     if done is None:
         print("herdr-issues: could not split the Ghostty window", file=sys.stderr)
         return 1
-    herdr_sidebar(False)
     return 0
 
 

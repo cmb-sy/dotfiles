@@ -2001,11 +2001,11 @@ for r in json.load(sys.stdin):
   grep -qF 'split t direction left' "$TEST_TMPDIR/osa-calls"
 }
 
-@test "--sidebar-toggle は Ghostty にサイドバーの枠が残っていれば、閉じるだけで開かない" {
+@test "--sidebar-toggle は動いていないサイドバーの枠が残っていれば、片付けてから 1 つ開く" {
   FAKE_OSA_CLOSED=2 run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
-  n=$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls") || n=0
-  [ "$n" -eq 0 ]
+  grep -qF 'close term' "$TEST_TMPDIR/osa-calls"
+  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
 }
 
 @test "--sidebar-toggle は開いた直後にもう一度押されても、2 つ目を開かない" {
@@ -2049,38 +2049,6 @@ for r in json.load(sys.stdin):
   [ ! -s "$TEST_TMPDIR/osa-calls" ]
 }
 
-@test "--sidebar のspacesタブは spaces にワークスペースと branch、agents に全部の行を待っている順で出す" {
-  repo ra o/a
-  git -C "$TEST_TMPDIR/ra" checkout -q -b feat/x
-  state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 old),$(tab w2:t1 busy)" \
-    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w2:t1 working s2)"
-  log_at s1 $((3 * DAY)); log_at s2 60
-  HERDR_ISSUES_TAB=spaces COLUMNS=34 run "$CMD" --once --sidebar
-  [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -qx 'spaces'
-  printf '%s\n' "$output" | grep -A1 -E '^. app$' | grep -qx '  feat/x'
-  printf '%s\n' "$output" | grep -qx 'agents'
-  # Every row, the old one too, and the working one before the idle one.
-  [ "$(printf '%s\n' "$output" | grep -oE '(lib · busy|app · old)$' | tr '\n' ,)" = "lib · busy,app · old," ]
-  n=$(printf '%s\n' "$output" | grep -c '^放置') || n=0
-  [ "$n" -eq 0 ]
-}
-
-@test "--sidebar は上のタブを押すと今日とspacesが入れ替わる" {
-  state "$(ws w1 app)" "$(tab w1:t1 old),$(tab w1:t2 fresh)" "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2)"
-  log_at s1 $((3 * DAY)); log_at s2 60
-  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:fresh click:spaces wait:spaces wait:old click:今日 wait:放置
-  no_missed
-}
-
-@test "--sidebar のspacesタブでワークスペースを押すと、そのワークスペースへ移る" {
-  state "$(ws w1 app),$(ws w2 lib)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
-  log_at s1 60
-  HERDR_ISSUES_SIDEBAR=1 HERDR_ISSUES_TAB=spaces run board 24 34 wait:lib click:lib
-  no_missed
-  grep -qx 'workspace focus w2' "$TEST_TMPDIR/calls"
-}
-
 # layout_at <x>: herdr's layout of the pressing pane, its panes starting at column x.
 layout_at() {
   export HERDR_ACTIVE_PANE_ID=w1:p1
@@ -2103,13 +2071,47 @@ layout_at() {
 
 @test "--sidebar-toggle は閉じるとき、畳んだ herdr 本体のサイドバーを戻す" {
   layout_at 0
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
   FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   grep -qF 'perform action "csi:20;6~" on term' "$TEST_TMPDIR/osa-calls"
   # Already shown: left alone.
   : > "$TEST_TMPDIR/osa-calls"
   layout_at 26
+  bash -c 'exec -a herdr-issues sleep 30' &
+  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
   FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
   n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar は spaces タブを押すと herdr 本体のサイドバーを出して終わる" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  # The sidebar has no herdr pane: herdr's sidebar is read from the focused tab.
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"app","focused":true,"active_tab_id":"w1:t1"}]}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}}'
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":150}}]}}}'
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha click:spaces
+  no_missed
+  [ "${lines[0]}" = "status=0" ]
+  grep -qF 'perform action "csi:20;6~" on term' "$TEST_TMPDIR/osa-calls"
+  # Then it closes its own split.
+  grep -qF 'close term' "$TEST_TMPDIR/osa-calls"
+}
+
+@test "--sidebar の spaces タブは、herdr 本体のサイドバーが出ていれば送らずに終わる" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w1","label":"app","focused":true,"active_tab_id":"w1:t1"}]}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}}'
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":26,"width":150}}]}}}'
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha click:spaces
+  [ "${lines[0]}" = "status=0" ]
+  n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls" 2>/dev/null) || n=0
   [ "$n" -eq 0 ]
 }
