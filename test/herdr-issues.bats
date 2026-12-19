@@ -24,6 +24,8 @@ case "\$1 \$2" in
   "workspace create") printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"; printf '%s' "\${FAKE_CREATE:-}"; exit 0 ;;
   "pane list") printf '%s' "\${FAKE_PANES:-}"; exit 0 ;;
   "pane process-info") printf '%s' "\${FAKE_PROC:-}"; exit 0 ;;
+  "pane split") printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"; printf '%s' "\${FAKE_SPLIT:-}"; exit 0 ;;
+  "pane layout") printf '%s' "\${FAKE_LAYOUT:-}"; exit 0 ;;
   "pane get")
     if [ "\$3" = "\${FAKE_PANE_ID:-}" ]; then printf '%s' "\${FAKE_PANE:-}"; fi
     exit 0 ;;
@@ -1338,7 +1340,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "args=$args"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump]"
+    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle]"
   done
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
@@ -1898,4 +1900,81 @@ for r in json.load(sys.stdin):
   run "$CMD" --jump
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'workspace focus wB\ntab focus wB:t1')" ]
+}
+
+@test "--sidebar は 1 件を 2 行にし、1 行目に印・issue・題、2 行目に札と最終対応を出す" {
+  repo ra o/a
+  state "$(ws w1 app)" "$(tab w1:t1 '🟢#12 ログイン修正'),$(tab w1:t2 beta)" \
+    "$(ag w1:t1 working s1 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s2)"
+  log_at s1 60; log_at s2 120
+  COLUMNS=34 run "$CMD" --once --sidebar
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -q '^  🟢 #12 ログイン修正'
+  printf '%s\n' "$output" | grep -qx '    作業中 · 1分前'
+  printf '%s\n' "$output" | grep -qx '  beta'
+  printf '%s\n' "$output" | grep -qx '    指示待ち · 2分前'
+  # The wide board's columns are not there.
+  n=$(printf '%s\n' "$output" | grep -c '【') || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar の 1 行目は幅で切る" {
+  state "$(ws w1 app)" "$(tab w1:t1 'とても長いタブの名前でサイドバーの幅を超えるもの')" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  COLUMNS=20 run "$CMD" --once --sidebar
+  [ "$status" -eq 0 ]
+  while IFS= read -r line; do
+    w=$(printf '%s' "$line" | python3 -c 'import sys,unicodedata;print(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in sys.stdin.read()))')
+    [ "$w" -le 34 ]
+  done <<< "$output"
+  printf '%s\n' "$output" | grep -qF '…'
+}
+
+@test "--sidebar-toggle は Claude ペインを分けて左へ入れ替え、sidebar と名付けて一覧を動かす" {
+  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"},{"pane_id":"w2:p9","tab_id":"w2:t1","agent":"claude"}]}}'
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"width":175}}]}}}'
+  export FAKE_SPLIT='{"result":{"pane":{"pane_id":"w1:p2"}}}'
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "$TEST_TMPDIR/calls")" = "pane split w1:p1 --direction right --ratio 0.2000 --no-focus" ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/calls")" = "pane swap --source-pane w1:p2 --target-pane w1:p1" ]
+  [ "$(sed -n 3p "$TEST_TMPDIR/calls")" = "pane rename w1:p2 sidebar" ]
+  [ "$(sed -n 4p "$TEST_TMPDIR/calls")" = "pane run w1:p2 exec env HERDR_ISSUES_SELF= $(cd "$(dirname "$CMD")" && pwd)/herdr-issues --sidebar" ]
+}
+
+@test "--sidebar-toggle はそのタブに sidebar があれば閉じるだけで、ほかのタブのものは閉じない" {
+  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"},{"pane_id":"w1:p2","tab_id":"w1:t1","label":"sidebar"},{"pane_id":"w1:p7","tab_id":"w1:t2","label":"sidebar"}]}}'
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/calls")" = "pane close w1:p2" ]
+}
+
+@test "--sidebar-toggle は herdr の外や Claude のいないタブでは何も作らない" {
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/calls" ]
+  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}}'
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/calls" ]
+}
+
+@test "--sidebar-toggle は入れ替えに失敗したら、作ったペインを閉じて失敗を返す" {
+  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"}]}}'
+  export FAKE_SPLIT='{"result":{"pane":{"pane_id":"w1:p2"}}}'
+  # The stub fails every swap.
+  sed -i '' 's|^esac$|  "pane swap") printf "%s\\n" "$*" >> "'"$TEST_TMPDIR"'/calls"; exit 1 ;;\nesac|' "$TEST_TMPDIR/herdr"
+  run --separate-stderr "$CMD" --sidebar-toggle
+  [ "$status" -eq 1 ]
+  tail -n 1 "$TEST_TMPDIR/calls" | grep -qx 'pane close w1:p2'
+  n=$(grep -c '^pane rename' "$TEST_TMPDIR/calls") || n=0
+  [ "$n" -eq 0 ]
 }

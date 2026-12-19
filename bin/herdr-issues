@@ -19,6 +19,12 @@
 #                         rows --once folds into 放置 are listed too
 #   herdr-issues --jump   focus the board's workspace, first creating it or
 #                         restarting a stopped board; there is only ever one
+#   herdr-issues --sidebar
+#                         the live board narrowed for a left pane: two lines
+#                         per row (marker and issue; tag and last activity)
+#   herdr-issues --sidebar-toggle
+#                         open that pane on the left of the Claude pane of the
+#                         tab the key was pressed in, or close the tab's one
 #
 # Nothing is stored but gh answers: every redraw joins herdr's tab, agent and
 # workspace lists with the transcripts (<root>/projects/*/<session>.jsonl).
@@ -73,7 +79,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: herdr-issues [--once | --json | --jump]" >&2
+  echo "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle]" >&2
   exit 2
 }
 
@@ -83,6 +89,9 @@ while [ $# -gt 0 ]; do
     --once) mode=once ;;
     --json) mode=json ;;
     --jump) mode=jump ;;
+    # The flag rides in the environment so a reload on new code keeps it.
+    --sidebar) export HERDR_ISSUES_SIDEBAR=1 ;;
+    --sidebar-toggle) mode=toggle ;;
     *) usage ;;
   esac
   shift
@@ -1268,6 +1277,50 @@ def table(rows, t, band=None):
     return lines
 
 
+# Set by --sidebar: rows take two narrow lines for a pane on the left.
+SIDEBAR = os.environ.get("HERDR_ISSUES_SIDEBAR") == "1"
+SIDEBAR_LABEL = "sidebar"
+SIDEBAR_WIDTH = 34
+
+
+def sidebar_table(rows, t, band=None):
+    # The repository's name, then per row the marker, issue and title, and under it
+    # the tag and the last activity. Both lines carry the row's key, so a
+    # click on either goes to its tab.
+    room = max((band or SIDEBAR_WIDTH) - 4, 8)
+    lines = []
+    for name, group in sections(rows):
+        if lines:
+            lines.append(([], None))
+        lines.append(([(pad(" %s " % name, band), HEADING_STYLE)] if band else [(name, "1")], None))
+        for r in group:
+            marker = r["marker"] + " " if r["marker"] else ""
+            # The issue, then as much of its title or summary as fits.
+            head = shorten(r["ident"], room - width(marker))
+            rest = room - width(marker) - width(head) - 1
+            more = r.get("title") or r["summary"] if r["ident"].startswith("#") else ""
+            tail = [(" " + shorten(more, rest), "90")] if more and rest > 3 else []
+            lines.append(([("  " + marker, None), (head, "1")] + tail, r["key"]))
+            today = r["last"] is not None and \
+                datetime.fromtimestamp(r["last"]).date() == datetime.fromtimestamp(t).date()
+            lines.append(([("    ", None), (r["tag"], TAG_STYLE[r["tag"]]), (" · ", "90"),
+                           (when(r["last"], t), TODAY_STYLE if today else "90")], r["key"]))
+    return lines
+
+
+def layout(rows, t, band=None):
+    return sidebar_table(rows, t, band) if SIDEBAR else table(rows, t, band)
+
+
+def keys_in_order(lines):
+    # Each row's key once, in screen order (a sidebar row spans two lines).
+    seen = []
+    for _, key in lines:
+        if key and key not in seen:
+            seen.append(key)
+    return seen
+
+
 def as_json():
     # Every row, the ones --once folds into 放置 too, as one JSON array.
     AI["sync"] = True
@@ -1304,7 +1357,7 @@ def once():
             limit = 160
         limit = limit if limit > 0 else 160
     out = [paint(pieces, color, limit).rstrip()
-           for pieces, _ in table(rows, t, limit if color else None)]
+           for pieces, _ in layout(rows, t, limit if color else None)]
     if stale:
         out += ([""] if out else []) + [paint([("放置 %d 件" % stale, "90")], color, limit)]
     if out:
@@ -1346,14 +1399,16 @@ def draw(data, size, chosen, armed=False, notice=None):
     # After one d the top line asks for the second, in red.
     warn = [("  もう一度 d でこのタブを閉じる（中の Claude も終わる）・ほかのキーで取り消し", "1;31")]
     top = warn if armed else [("  " + notice, "1;33")] if notice else [(note, "90")]
-    screen = [([("issue 一覧", "1;4")] + top, None), ([], None)]
+    if SIDEBAR and not armed and not notice:
+        top = [("  %s" % time.strftime("%H:%M", time.localtime(t)), "90")]
+    screen = [([("今日" if SIDEBAR else "issue 一覧", "1;4")] + top, None), ([], None)]
     if error is not None:
         screen.append(([("herdr の状態を読めません: %s" % error, "31")], None))
     else:
         # One column spare, as for every line below.
-        lines = table(rows, t, size.columns - 1) or [([("Claude のタブがありません", "90")], None)]
+        lines = layout(rows, t, size.columns - 1) or [([("Claude のタブがありません", "90")], None)]
         room = max(size.lines - len(screen) - (1 if stale else 0), 1)
-        every = [tab for _, tab in lines if tab]
+        every = keys_in_order(lines)
         tab, index = chosen
         if every:
             index = every.index(tab) if tab in every else min(index, len(every) - 1)
@@ -1374,7 +1429,7 @@ def draw(data, size, chosen, armed=False, notice=None):
         screen += [([], None)] * (size.lines - 1 - len(screen))
         screen.append(([("放置 %d 件" % stale, "90")], None))
     screen = screen[:size.lines]
-    order = [tab for _, tab in table(rows, t, size.columns - 1) if tab] if error is None else []
+    order = keys_in_order(layout(rows, t, size.columns - 1)) if error is None else []
     tab, index = chosen
     if order:
         index = order.index(tab) if tab in order else min(index, len(order) - 1)
@@ -1790,7 +1845,55 @@ def live():
             pass
 
 
-code = once() if sys.argv[1] == "once" else as_json() if sys.argv[1] == "json" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()
+def sidebar_toggle(script):
+    # Close the sidebar of the tab the key was pressed in, or open one on the
+    # left of its Claude pane: herdr splits only right or down, so split, then swap.
+    import shlex
+    me = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID")
+    if not me:
+        print("herdr-issues: run inside herdr", file=sys.stderr)
+        return 1
+    try:
+        here = herdr("pane", "get", me)["pane"]
+        tab, ws = text(here.get("tab_id")), text(here.get("workspace_id"))
+        panes = [p for p in entries("panes", "pane", "list", "--workspace", ws)
+                 if text(p.get("tab_id")) == tab]
+        mine = [p for p in panes if text(p.get("label")) == SIDEBAR_LABEL]
+        if mine:
+            for p in mine:
+                herdr_call("pane", "close", text(p.get("pane_id")))
+            return 0
+        target = next((p for p in panes if p.get("agent")), None)
+        if target is None:
+            return 0
+        pid = text(target.get("pane_id"))
+        total = 0
+        try:
+            panes_now = herdr("pane", "layout", "--pane", pid)["layout"]["panes"]
+            total = int(next(p["rect"]["width"] for p in panes_now if text(p.get("pane_id")) == pid))
+        except (HerdrError, KeyError, TypeError, ValueError, StopIteration):
+            pass
+        # Swap trades the panes, not the slots: the split keeps the narrow
+        # slot on the left, where the new pane lands.
+        ratio = "%.4f" % ((SIDEBAR_WIDTH + 1) / total) if total > SIDEBAR_WIDTH + 20 else "0.25"
+        new = text(herdr("pane", "split", pid, "--direction", "right", "--ratio", ratio,
+                         "--no-focus")["pane"]["pane_id"])
+        # An empty HERDR_ISSUES_SELF keeps the tab's own Claude on the list.
+        steps = [("pane", "swap", "--source-pane", new, "--target-pane", pid),
+                 ("pane", "rename", new, SIDEBAR_LABEL),
+                 ("pane", "run", new, "exec env HERDR_ISSUES_SELF= %s --sidebar" % shlex.quote(script))]
+        for step in steps:
+            if not herdr_call(*step):
+                # A half-made pane would sit beside Claude as a bare shell.
+                herdr_call("pane", "close", new)
+                raise HerdrError("herdr %s failed" % " ".join(step[:2]))
+    except (HerdrError, KeyError, TypeError) as e:
+        print("herdr-issues: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+code = once() if sys.argv[1] == "once" else sidebar_toggle(sys.argv[2]) if sys.argv[1] == "toggle" else as_json() if sys.argv[1] == "json" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()
 if RELOAD["now"]:
     os.environ["HERDR_ISSUES_ALL"] = "1" if SHOW["all"] else "0"
     os.execv(sys.argv[2], [sys.argv[2]])

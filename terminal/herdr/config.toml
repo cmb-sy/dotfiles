@@ -106,3 +106,9 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-progress wider"'
 key = "ctrl+alt+f8"             # Cmd+Ctrl+Shift+Right
 type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-progress narrower"'
+
+# Today's rows in a pane on the left of the Claude pane, or close it.
+[[keys.command]]
+key = "shift+alt+f8"            # Cmd+Ctrl+S
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-toggle"'
