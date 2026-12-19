@@ -48,6 +48,7 @@ EOF
   cat > "$TEST_TMPDIR/gh" <<EOF
 #!/bin/bash
 printf "%s\\n" "\$*" >> "$TEST_TMPDIR/gh-calls"
+[ -n "\${FAKE_GH_SLEEP:-}" ] && sleep "\$FAKE_GH_SLEEP"
 n="" repo=""
 while [ \$# -gt 0 ]; do
   case "\$1" in
@@ -2105,4 +2106,25 @@ layout_at() {
   [ "$status" -eq 0 ]
   n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
   [ "$n" -eq 0 ]
+}
+
+@test "動き続ける一覧は gh の答えを待たずに行を出し、題は届いたあとで付ける" {
+  repo ra o/a
+  state "$(ws w1 app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  export FAKE_GH_SLEEP=5
+  HERDR_ISSUES_SIDEBAR=1 run board 24 60 wait:'#12'
+  no_missed
+  # The row came before gh answered.
+  n=$(printf '%s\n' "$output" | grep -c 'o/a の題 12') || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--once は今までどおり gh の答えを待って題を出す" {
+  repo ra o/a
+  state "$(ws w1 app)" "$(tab w1:t1 '#12 ログイン修正')" "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra")"
+  log_at s1 60
+  export FAKE_GH_SLEEP=1
+  run "$CMD" --once
+  printf '%s\n' "$output" | grep -qF 'o/a の題 12'
 }

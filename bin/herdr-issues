@@ -637,9 +637,10 @@ def valid(info):
     return None
 
 
-def cached(path):
+def cached(path, stale=False):
+    # stale: an answer past CACHE_TTL still counts.
     try:
-        if time.time() - os.stat(path).st_mtime >= CACHE_TTL:
+        if not stale and time.time() - os.stat(path).st_mtime >= CACHE_TTL:
             return None
         with open(path, encoding="utf-8") as f:
             return valid(json.load(f))
@@ -672,21 +673,44 @@ def fetch(repo, number):
 
 
 failed = {}
+# Issues a live board is asking gh about in the background.
+GH_BUSY = {"paths": set(), "lock": threading.Lock()}
 
 
-def issue(key):
-    # The issue's title, or None when gh cannot tell.
-    repo, number = key
-    path = os.path.join(CACHE, "%s_%d.json" % (repo.replace("/", "_"), number))
-    info = cached(path)
-    if info or time.time() - failed.get(path, 0) < RETRY_AFTER:
-        return info
+def ask_gh(repo, number, path):
     info = fetch(repo, number)
     if info:
         store(path, info)
     else:
         failed[path] = time.time()
     return info
+
+
+def ask_gh_later(repo, number, path):
+    try:
+        ask_gh(repo, number, path)
+    finally:
+        with GH_BUSY["lock"]:
+            GH_BUSY["paths"].discard(path)
+
+
+def issue(key):
+    # The issue's title, or None when gh cannot tell. A live board does not
+    # wait on gh (seconds an issue on a slow network): it shows what the
+    # cache has, even past its age, and asks gh in the background.
+    repo, number = key
+    path = os.path.join(CACHE, "%s_%d.json" % (repo.replace("/", "_"), number))
+    info = cached(path)
+    if info or time.time() - failed.get(path, 0) < RETRY_AFTER:
+        return info
+    if AI["sync"]:
+        return ask_gh(repo, number, path)
+    with GH_BUSY["lock"]:
+        start = path not in GH_BUSY["paths"]
+        GH_BUSY["paths"].add(path)
+    if start:
+        threading.Thread(target=ask_gh_later, args=(repo, number, path), daemon=True).start()
+    return cached(path, stale=True)
 
 
 def unfaint(line):
