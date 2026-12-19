@@ -1477,7 +1477,8 @@ def read_input(buf):
         elif key in (b"\r", b"\n"):
             events.append(("enter",))
         elif key in (b"q", b"\x03"):
-            stop = True
+            # The sidebar stays open; its key closes it.
+            stop = not SIDEBAR
     return stop, events, rest
 
 
@@ -1728,6 +1729,66 @@ def herdr_call(*args, timeout=10):
         return False
 
 
+# How often the sidebar looks for the focused tab; FOLLOW["now"] skips the wait.
+FOLLOW_EVERY = 0.4
+FOLLOW = {"now": threading.Event()}
+
+
+def focused_tab():
+    # The focused tab of the focused workspace, or "".
+    ws = next((text(w.get("workspace_id")) for w in entries("workspaces", "workspace", "list")
+               if w.get("focused")), "")
+    if not ws:
+        return ""
+    return next((text(t.get("tab_id")) for t in entries("tabs", "tab", "list", "--workspace", ws)
+                 if t.get("focused")), "")
+
+
+def follow_once(me):
+    # Move this sidebar to the left of the focused tab's Claude pane, unless
+    # it is there already or that tab has no Claude or a sidebar of its own.
+    # A move gives the pane a new id; herdr still answers to the old one,
+    # but the current id is the one to move by.
+    here = herdr("pane", "get", me)["pane"]
+    me = text(here.get("pane_id")) or me
+    tab = focused_tab()
+    if not tab or tab == text(here.get("tab_id")):
+        return
+    ws = tab.split(":", 1)[0]
+    panes = [p for p in entries("panes", "pane", "list", "--workspace", ws)
+             if text(p.get("tab_id")) == tab]
+    if any(text(p.get("label")) == SIDEBAR_LABEL for p in panes):
+        return
+    target = next((p for p in panes if p.get("agent")), None)
+    if target is None:
+        return
+    pid = text(target.get("pane_id"))
+    total = 0
+    try:
+        rects = herdr("pane", "layout", "--pane", pid)["layout"]["panes"]
+        total = int(next(p["rect"]["width"] for p in rects if text(p.get("pane_id")) == pid))
+    except (HerdrError, KeyError, TypeError, ValueError, StopIteration):
+        pass
+    ratio = "%.4f" % ((SIDEBAR_WIDTH + 1) / total) if total > SIDEBAR_WIDTH + 20 else "0.25"
+    # As in sidebar_toggle: the narrow slot stays left, and swap puts this pane there.
+    if herdr_call("pane", "move", me, "--tab", tab, "--split", "right", "--target-pane", pid,
+                  "--ratio", ratio, "--no-focus"):
+        herdr_call("pane", "swap", "--source-pane", me, "--target-pane", pid)
+
+
+def follower(wake):
+    me = os.environ.get("HERDR_PANE_ID")
+    if not me:
+        return
+    while True:
+        try:
+            follow_once(me)
+        except Exception:
+            pass
+        FOLLOW["now"].wait(FOLLOW_EVERY)
+        FOLLOW["now"].clear()
+
+
 def live():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("herdr-issues: needs a terminal; use --once", file=sys.stderr)
@@ -1760,6 +1821,8 @@ def live():
                 wake.clear()
 
         threading.Thread(target=fetcher, daemon=True).start()
+        if SIDEBAR:
+            threading.Thread(target=follower, args=(wake,), daemon=True).start()
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
@@ -1791,6 +1854,8 @@ def live():
             stop, events, pending = read_input(pending + data)
             for event in events:
                 notice = None
+                if event[0] == "delete" and SIDEBAR:
+                    continue
                 if event[0] == "delete" and chosen[0]:
                     row = row_of(chosen[0], board)
                     # A row without a tab has nothing to close.
@@ -1826,10 +1891,12 @@ def live():
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
+                    FOLLOW["now"].set()
                 elif event[0] == "click" and event[1] in hits:
                     key = hits[event[1]]
                     notice, until = focus(key, board), time.time() + NOTICE_FOR
                     chosen = (key, order.index(key))
+                    FOLLOW["now"].set()
                 # Repaint now from the rows in hand; a fetch waits for the timer.
                 dirty = True
             if stop:

@@ -1993,3 +1993,38 @@ for r in json.load(sys.stdin):
   run "$CMD" --once
   printf '%s\n' "$output" | grep -qF 'old'
 }
+
+@test "--sidebar は q・Ctrl-C で終わらず、dd でもタブを閉じない" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha key:q key:dd 'key:\x03'
+  # Still running when the harness gave up on it.
+  [ "${lines[0]}" = "status=None" ]
+  n=$(grep -c 'tab close' "$TEST_TMPDIR/calls" 2>/dev/null) || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar は herdr で選ばれたタブへ移り、その Claude の左に自分を入れる" {
+  export HERDR_PANE_ID=w1:p5 FAKE_PANE_ID=w1:p5
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p5","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w2","label":"lib","focused":true}]}}'
+  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"w2:t1","workspace_id":"w2","label":"gamma","focused":true,"agent_status":"idle","pane_count":1}]}}'
+  export FAKE_AGENTS='{"result":{"agents":[]}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1","agent":"claude"}]}}'
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w2:p1","rect":{"width":175}}]}}}'
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 key:q
+  grep -qx 'pane move w1:p5 --tab w2:t1 --split right --target-pane w2:p1 --ratio 0.2000 --no-focus' "$TEST_TMPDIR/calls"
+  grep -qx 'pane swap --source-pane w1:p5 --target-pane w2:p1' "$TEST_TMPDIR/calls"
+}
+
+@test "--sidebar は選ばれたタブに sidebar があれば動かない" {
+  export HERDR_PANE_ID=w1:p5 FAKE_PANE_ID=w1:p5
+  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p5","tab_id":"w1:t1","workspace_id":"w1"}}}'
+  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w2","label":"lib","focused":true}]}}'
+  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"w2:t1","workspace_id":"w2","label":"gamma","focused":true,"agent_status":"idle","pane_count":1}]}}'
+  export FAKE_AGENTS='{"result":{"agents":[]}}'
+  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1","agent":"claude"},{"pane_id":"w2:p2","tab_id":"w2:t1","label":"sidebar"}]}}'
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 key:q
+  n=$(grep -c '^pane move' "$TEST_TMPDIR/calls" 2>/dev/null) || n=0
+  [ "$n" -eq 0 ]
+}
