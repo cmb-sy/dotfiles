@@ -1335,7 +1335,7 @@ def spaces_table(rows, t, band=None):
         dot, style = SPACE_DOT.get(state, ("·", "90"))
         key = "ws:" + wid
         lines.append(([("  ", None), (dot, style), (" ", None), (shorten(clean(label), room - 2), "1")], key))
-        lines.append(([("    ", None), (shorten(branch or "−", room - 2), "90")], key))
+        lines.append(([("    ", None), (shorten(clean(branch) or "−", room - 2), "90")], key))
     lines += [([], None), heading("agents")]
     for r in sorted(rows, key=lambda r: (URGENCY.index(r["tag"]), -(r["last"] or 0))):
         head = shorten(clean(r["ws"]), max(room // 2, 6))
