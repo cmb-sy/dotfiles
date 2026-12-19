@@ -98,6 +98,39 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# A running sidebar in the tab in front is hidden and shown by zooming herdr's
+# terminal (the focused one, or the first that is not the sidebar) over it.
+# Making a split tells herdr of half the window before the final width, so it
+# lays out twice; a zoom is one change of width, and the sidebar stays loaded.
+# Done here, before python: loading the program takes as long as the zoom.
+if [ "$mode" = toggle ]; then
+  pid=$(cat "${HERDR_ISSUES_CACHE:-$HOME/.cache/herdr-issues}/sidebar.pid" 2>/dev/null) || pid=""
+  case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
+     ps -ww -o command= -p "$pid" 2>/dev/null | grep -q herdr-issues; then
+    zoomed=$("${OSASCRIPT_BIN:-osascript}" -e 'tell application "Ghostty"
+  set tb to selected tab of front window
+  set found to false
+  repeat with term in (every terminal of tb)
+    if name of term is "herdr-sidebar" then set found to true
+  end repeat
+  if not found then return "absent"
+  set t to focused terminal of tb
+  if name of t is "herdr-sidebar" then
+    repeat with term in (every terminal of tb)
+      if name of term is not "herdr-sidebar" then
+        set t to term
+        exit repeat
+      end if
+    end repeat
+  end if
+  perform action "toggle_split_zoom" on t
+  return "zoomed"
+end tell' 2>/dev/null </dev/null) || zoomed=""
+    [ "$zoomed" = zoomed ] && exit 0
+  fi
+fi
+
 herdr="${HERDR_BIN:-herdr}"
 if ! command -v "$herdr" >/dev/null 2>&1; then
   echo "herdr-issues: herdr not found" >&2
@@ -1982,8 +2015,7 @@ def sidebar_pid():
 # the open recorded (a new split has no title until its program runs), and
 # says how many there were. A close shifts the list, so each pass closes one
 # and looks again.
-CLOSE_SIDEBARS = """tell application "Ghostty"
-  set n to 0
+CLOSE_LOOP = """  set n to 0
   repeat 20 times
     set found to false
     repeat with w in (every window)
@@ -2002,8 +2034,8 @@ CLOSE_SIDEBARS = """tell application "Ghostty"
     end repeat
     if not found then exit repeat
   end repeat
-  return n
-end tell"""
+"""
+CLOSE_SIDEBARS = 'tell application "Ghostty"\n' + CLOSE_LOOP + '  return n\nend tell'
 # The Ghostty id of the split the last open made.
 SIDEBAR_ID = os.path.join(CACHE, "sidebar.id")
 # For this long after an open, a split found by its id alone counts as the
@@ -2011,14 +2043,46 @@ SIDEBAR_ID = os.path.join(CACHE, "sidebar.id")
 OPENING_FOR = 5
 
 
-def close_sidebars():
+def close_names():
+    # What the close loop matches: the title, and the recorded id (or a value
+    # no terminal has).
     try:
         with open(SIDEBAR_ID, encoding="ascii", errors="replace") as f:
             known = re.sub(r"[^0-9A-Fa-f-]", "", f.read())
     except OSError:
         known = ""
-    # An id that matches nothing still needs a value that no terminal has.
-    return osascript(CLOSE_SIDEBARS % (SIDEBAR_TITLE, known or "none"))
+    return (SIDEBAR_TITLE, known or "none")
+
+
+def close_sidebars():
+    return osascript(CLOSE_SIDEBARS % close_names())
+
+
+# The window width (herdr's columns before the open) and the pixels that
+# brought the split to SIDEBAR_WIDTH there. The sidebar corrects the pixels
+# when it had to adjust, so the next open at that width lands in one move.
+SIDEBAR_FIT = os.path.join(CACHE, "sidebar.fit")
+
+
+def read_fit():
+    try:
+        with open(SIDEBAR_FIT, encoding="ascii") as f:
+            cols, px = f.read().split()
+        cols, px = int(cols), int(px)
+        return (cols, px) if cols > 0 and 0 < px < 20000 else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_fit(cols, px):
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        tmp = "%s.%d" % (SIDEBAR_FIT, os.getpid())
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write("%d %d\n" % (cols, px))
+        os.replace(tmp, SIDEBAR_FIT)
+    except OSError:
+        pass
 
 
 # What Cmd+Ctrl+S sends herdr: its toggle_sidebar (terminal/herdr/config.toml).
@@ -2068,45 +2132,60 @@ end tell""" % (SIDEBAR_TITLE, HERDR_SIDEBAR_KEY))
 def sidebar_toggle(script):
     # The sidebar is a Ghostty split on the left of herdr's terminal, outside
     # herdr: switching herdr tabs neither moves it nor resizes a Claude pane.
-    # There is only ever one: a running one is closed, else one opens.
+    # There is only ever one: a running one is hidden or shown, else one opens.
     import shlex
-    # Its process first, so Ghostty has nothing to ask about on close.
     pid = sidebar_pid()
+    # A running sidebar in the tab in front was hidden or shown by the shell
+    # above, which then ended. Here it runs somewhere else: it is closed, its
+    # process first so Ghostty has nothing to ask about.
     if pid:
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
-    closed = close_sidebars()
-    if closed is None:
-        print("herdr-issues: could not reach Ghostty", file=sys.stderr)
-        return 1
-    # A running sidebar, or a split made so recently that its sidebar has not
-    # started yet: this press closed it. A split left by an ended one was
-    # cleared, and one opens.
+        # The press closed it. (The sidebar closes its own split as it ends
+        # too; whichever gets there first.)
+        if close_sidebars() is None:
+            print("herdr-issues: could not reach Ghostty", file=sys.stderr)
+            return 1
+        return 0
+    # A split made so recently that its sidebar has not started yet: the press
+    # closes it. A split left by an ended sidebar is cleared, and one opens.
+    # All in one script: each osascript costs a tenth of a second.
     try:
         opening = time.time() - os.stat(SIDEBAR_ID).st_mtime < OPENING_FOR
     except OSError:
         opening = False
-    if pid or opening and closed not in ("", "0"):
-        return 0
     command = "/bin/zsh -lc %s" % shlex.quote("HERDR_ISSUES_SELF= exec %s --sidebar" % shlex.quote(script))
-    # Ghostty splits in half; the new split is narrowed at once, so it never
-    # shows half the window with only the login banner in it.
-    half = herdr_columns() // 2
+    # Ghostty splits in half; the new split is narrowed in the same script, so
+    # herdr is laid out once, at its final width.
+    cols = herdr_columns()
+    fit = read_fit()
+    px = fit[1] if fit and fit[0] == cols else (cols // 2 - SIDEBAR_WIDTH) * cell_pixels()
     narrow = ""
-    if half > SIDEBAR_WIDTH:
-        narrow = '  perform action "resize_split:left,%d" on s\n' % ((half - SIDEBAR_WIDTH) * cell_pixels())
-    done = osascript("""tell application "Ghostty"
-  set t to focused terminal of selected tab of front window
-  set cfg to new surface configuration
-  set command of cfg to "%s"
-  set wait after command of cfg to false
-  set s to split t direction left with configuration cfg
-%s  focus t
-  return id of s
-end tell""" % (command.replace("\\", "\\\\").replace('"', '\\"'), narrow))
+    if cols and px > 0:
+        narrow = '    perform action "resize_split:left,%d" on s\n' % px
+    done = osascript(("""tell application "Ghostty"
+""" + CLOSE_LOOP + """  if %s then return "closed"
+  try
+    set t to focused terminal of selected tab of front window
+    set cfg to new surface configuration
+    set command of cfg to "%s"
+    set wait after command of cfg to false
+    set s to split t direction left with configuration cfg
+%s    focus t
+    return id of s
+  on error
+    return "failed"
+  end try
+end tell""") % (close_names() + ("n > 0" if opening else "false",
+                                 command.replace("\\", "\\\\").replace('"', '\\"'), narrow)))
     if done is None:
+        print("herdr-issues: could not reach Ghostty", file=sys.stderr)
+        return 1
+    if done == "closed":
+        return 0
+    if done == "failed":
         print("herdr-issues: could not split the Ghostty window", file=sys.stderr)
         return 1
     try:
@@ -2115,6 +2194,8 @@ end tell""" % (command.replace("\\", "\\\\").replace('"', '\\"'), narrow))
             f.write(done)
     except OSError:
         pass
+    if narrow:
+        write_fit(cols, px)
     return 0
 
 
@@ -2141,7 +2222,7 @@ def sidebar_settle():
         except OSError:
             pass
     if cols and xpixel:
-        threading.Thread(target=fit_width, args=(xpixel / cols,), daemon=True).start()
+        threading.Thread(target=fit_width, args=(xpixel / cols, 3, True), daemon=True).start()
 
 
 FIT = {"busy": False}
@@ -2159,19 +2240,19 @@ def refit():
         threading.Thread(target=fit_width, args=(xpixel / cols,), daemon=True).start()
 
 
-def fit_width(cell, tries=3):
+def fit_width(cell, tries=3, learn=False):
     # Bring the split to SIDEBAR_WIDTH columns, wider or narrower. Ghostty
     # takes the title a moment after it is written, so each try waits first,
     # and the size is read again after each move.
     import fcntl, struct
     FIT["busy"] = True
     try:
-        fit_steps(cell, tries)
+        fit_steps(cell, tries, learn)
     finally:
         FIT["busy"] = False
 
 
-def fit_steps(cell, tries):
+def fit_steps(cell, tries, learn):
     import fcntl, struct
     for _ in range(tries):
         time.sleep(0.3)
@@ -2182,11 +2263,15 @@ def fit_steps(cell, tries):
         if cols == SIDEBAR_WIDTH:
             return
         way = "left" if cols > SIDEBAR_WIDTH else "right"
+        move = max(1, round(abs(cols - SIDEBAR_WIDTH) * cell))
+        fit = read_fit() if learn else None
+        if fit:
+            write_fit(fit[0], max(1, fit[1] + (move if way == "left" else -move)))
         osascript("""tell application "Ghostty"
   repeat with x in (every terminal of selected tab of front window)
     if name of x is "%s" then perform action "resize_split:%s,%d" on x
   end repeat
-end tell""" % (SIDEBAR_TITLE, way, max(1, round(abs(cols - SIDEBAR_WIDTH) * cell))))
+end tell""" % (SIDEBAR_TITLE, way, move))
 
 
 def sidebar_hand_back():

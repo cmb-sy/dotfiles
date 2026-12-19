@@ -65,9 +65,16 @@ EOF
 #!/bin/bash
 printf '%s\n---\n' "\$2" >> "$TEST_TMPDIR/osa-calls"
 # FAKE_OSA_CLOSED: how many sidebar splits the close script found.
+# An open clears first and stops there when it found the split it just made.
 case "\$2" in
+  *"toggle_split_zoom"*) echo "\${FAKE_OSA_ZOOM:-zoomed}" ;;
+  *"return id of s"*)
+    case "\${FAKE_OSA_CLOSED:-0}:\$2" in
+      0:*) echo "\${FAKE_OSA_ID:-DEAD-0000}" ;;
+      *'if n > 0 then return "closed"'*) echo closed ;;
+      *) echo "\${FAKE_OSA_SPLIT:-\${FAKE_OSA_ID:-DEAD-0000}}" ;;
+    esac ;;
   *"close term"*) echo "\${FAKE_OSA_CLOSED:-0}" ;;
-  *"return id of s"*) echo "\${FAKE_OSA_ID:-DEAD-0000}" ;;
 esac
 exit "\${FAKE_OSA_EXIT:-0}"
 EOF
@@ -246,7 +253,7 @@ import fcntl, os, pty, re, select, shlex, struct, subprocess, sys, termios, time
 cmd, rows, cols, actions = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]
 pid, fd = pty.fork()
 if pid == 0:
-    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, int(os.environ.get("BOARD_XPIXEL", "0")), 0))
     os.execv(cmd, [cmd] + shlex.split(os.environ.get("BOARD_ARGS", "")))
 
 out = bytearray()
@@ -1973,11 +1980,30 @@ for r in json.load(sys.stdin):
   grep -qF 'split t direction left with configuration cfg' "$TEST_TMPDIR/osa-calls"
   grep -qF "$(cd "$(dirname "$CMD")" && pwd)/herdr-issues --sidebar" "$TEST_TMPDIR/osa-calls"
   grep -qF 'HERDR_ISSUES_SELF= exec' "$TEST_TMPDIR/osa-calls"
-  grep -qx '  focus t' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    focus t' "$TEST_TMPDIR/osa-calls"
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
 
-@test "--sidebar-toggle は動いているサイドバーがあれば終わらせるだけで、新しく開かない" {
+@test "--sidebar-toggle は動いているサイドバーが前面のタブにあれば、終わらせず herdr の端末の拡大を切り替えるだけ" {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  pid=$!
+  echo "$pid" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$pid" | grep -q '^herdr-issues' && break; sleep 0.1; done
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  kill -0 "$pid"
+  kill "$pid" 2>/dev/null || true
+  [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF '  perform action "toggle_split_zoom" on t' "$TEST_TMPDIR/osa-calls"
+  n=$(grep -c 'close term' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
+  n=$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar-toggle は動いているサイドバーが前面のタブに無ければ終わらせるだけで、新しく開かない" {
+  export FAKE_OSA_ZOOM=absent
   mkdir -p "$HERDR_ISSUES_CACHE"
   bash -c 'exec -a herdr-issues sleep 30' &
   pid=$!
@@ -2017,19 +2043,22 @@ for r in json.load(sys.stdin):
   run "$CMD" --sidebar-toggle
   [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.id")" = "AAAA-1111" ]
   # The sidebar has not started: no pid, and its split has no title yet.
-  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
+  FAKE_OSA_CLOSED=1 FAKE_OSA_ID=NEW-2 run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   grep -qF 'id of term is "AAAA-1111"' "$TEST_TMPDIR/osa-calls"
-  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF '  if n > 0 then return "closed"' "$TEST_TMPDIR/osa-calls"
+  # No second split was recorded.
+  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.id")" = "AAAA-1111" ]
 }
 
 @test "--sidebar-toggle は id の控えが古ければ、残った分割を片付けてから開く" {
   mkdir -p "$HERDR_ISSUES_CACHE"
   echo "BBBB-2222" > "$HERDR_ISSUES_CACHE/sidebar.id"
   touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.id"
-  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
+  FAKE_OSA_CLOSED=1 FAKE_OSA_ID=NEW-3 run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF '  if false then return "closed"' "$TEST_TMPDIR/osa-calls"
+  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.id")" = "NEW-3" ]
 }
 
 @test "--sidebar-toggle は id の控えに AppleScript を壊す文字があっても取り除いて使う" {
@@ -2156,19 +2185,19 @@ layout_at() {
   run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   # herdr is 238 columns: each half 119, less 34, at 10 pixels a column.
-  grep -qx '  perform action "resize_split:left,850" on s' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    perform action "resize_split:left,850" on s' "$TEST_TMPDIR/osa-calls"
 }
 
 @test "--sidebar-toggle は 1 桁の画素数の控えが無いか壊れていれば 8 を使い、herdr の幅が分からなければ詰めない" {
   layout_at 0
   export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":134}}]}}}'
   run "$CMD" --sidebar-toggle
-  grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
   rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   echo 999 > "$HERDR_ISSUES_CACHE/sidebar.cell"
   run "$CMD" --sidebar-toggle
-  grep -qx '  perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
   rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   unset FAKE_LAYOUT HERDR_ACTIVE_PANE_ID
@@ -2196,4 +2225,50 @@ layout_at() {
   kill "$newer" 2>/dev/null || true
   n=$(grep -c 'close term' "$TEST_TMPDIR/osa-calls" 2>/dev/null) || n=0
   [ "$n" -eq 0 ]
+}
+
+@test "--sidebar-toggle は開くとき osascript を 1 回だけ呼び、片付け・分割・幅詰めを 1 つにまとめる" {
+  layout_at 0
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qF 'close term' "$TEST_TMPDIR/osa-calls"
+  grep -qF 'split t direction left' "$TEST_TMPDIR/osa-calls"
+}
+
+@test "--sidebar-toggle は分割に失敗したら could not split と言い、id を控えない" {
+  FAKE_OSA_ID=failed run --separate-stderr "$CMD" --sidebar-toggle
+  [ "$status" -eq 1 ]
+  printf '%s' "$stderr" | grep -qF 'could not split the Ghostty window'
+  [ ! -e "$HERDR_ISSUES_CACHE/sidebar.id" ]
+}
+
+@test "--sidebar-toggle は同じ幅で前に合った画素数の控えを使い、幅が違えば見積もりに戻る" {
+  layout_at 0
+  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":238}}]}}}'
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  echo "238 693" > "$HERDR_ISSUES_CACHE/sidebar.fit"
+  run "$CMD" --sidebar-toggle
+  grep -qx '    perform action "resize_split:left,693" on s' "$TEST_TMPDIR/osa-calls"
+  : > "$TEST_TMPDIR/osa-calls"
+  rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
+  echo "200 693" > "$HERDR_ISSUES_CACHE/sidebar.fit"
+  run "$CMD" --sidebar-toggle
+  # 238 columns: each half 119, less 34, at 8 pixels a column.
+  grep -qx '    perform action "resize_split:left,680" on s' "$TEST_TMPDIR/osa-calls"
+  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.fit")" = "238 680" ]
+}
+
+@test "--sidebar は起動時に幅を直したら、その分を画素数の控えに足して次の開きに渡す" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  echo "238 680" > "$HERDR_ISSUES_CACHE/sidebar.fit"
+  # 36 columns of 8 pixels: two too wide, so 16 more pixels were needed.
+  BOARD_XPIXEL=288 HERDR_ISSUES_SIDEBAR=1 run board 24 36 wait:alpha "exec:sleep 0.6"
+  grep -qF 'perform action "resize_split:left,16" on x' "$TEST_TMPDIR/osa-calls"
+  read -r cols px < "$HERDR_ISSUES_CACHE/sidebar.fit"
+  [ "$cols" -eq 238 ]
+  # The pty never narrows, so each try adds 16: at least one was added.
+  [ "$px" -ge 696 ]
 }
