@@ -9,7 +9,7 @@ new_tab = "ctrl+f10"            # Cmd+Opt+T
 close_workspace = "shift+f10"   # Cmd+Opt+W
 previous_workspace = "ctrl+f11" # Cmd+Opt+Shift+Up / fn+Cmd+Up
 next_workspace = "ctrl+f12"     # Cmd+Opt+Shift+Down / fn+Cmd+Down
-toggle_sidebar = "ctrl+shift+f9" # Cmd+Ctrl+Left
+toggle_sidebar = "ctrl+shift+f9" # Cmd+Ctrl+S
 
 # lazygit in a throwaway pane: opens on Cmd+Ctrl+G, closes when lazygit exits.
 # Lets git state be reviewed visually instead of reading raw diffs.
@@ -37,7 +37,7 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --jump"'
 # ignores the manual workspace order. Markers from bin/herdr-mark still show
 # in the row labels.
 agent_panel_sort = "priority"
-# A folded sidebar (Cmd+Ctrl+Left) takes no width at all, not a numbered rail.
+# A folded sidebar (Cmd+Ctrl+S) takes no width at all, not a numbered rail.
 sidebar_collapsed_mode = "hidden"
 # No frame around split panes (the statusline pane splits every Claude tab).
 pane_borders = false
@@ -109,6 +109,6 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-progress narrower"'
 
 # Today's rows in a pane on the left of the Claude pane, or close it.
 [[keys.command]]
-key = "shift+alt+f8"            # Cmd+Ctrl+S
+key = "shift+alt+f8"            # Cmd+Ctrl+Left
 type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-toggle"'

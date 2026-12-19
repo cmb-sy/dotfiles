@@ -901,8 +901,10 @@ def build(t, me):
 
     # Rows the user marked 🟢 and dxp rows always show; the rest show only if they moved today.
     today = datetime.fromtimestamp(t).date()
-    fresh = [r for r in rows if SHOW["all"] or r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None
-             or datetime.fromtimestamp(r["last"]).date() == today]
+    # The sidebar shows only today's rows: a working row has moved just now.
+    moved = lambda r: r["last"] is not None and datetime.fromtimestamp(r["last"]).date() == today
+    fresh = [r for r in rows if SHOW["all"] or moved(r) or not SIDEBAR and (
+             r["dxp"] or r["marker"].startswith(GREEN) or r["last"] is None)]
     # A dxp row takes its title from the sync's file when it has one.
     lookups = sorted({(r["repo"], r["number"]) for r in fresh
                       if r["repo"] and not (r["repo"] == DXP_REPO and r["number"] in titled)})

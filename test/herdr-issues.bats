@@ -1978,3 +1978,18 @@ for r in json.load(sys.stdin):
   n=$(grep -c '^pane rename' "$TEST_TMPDIR/calls") || n=0
   [ "$n" -eq 0 ]
 }
+
+@test "--sidebar は今日動いた行だけを出し、🟢・時刻の無い行・昨日の行は 放置 に数える" {
+  state "$(ws w1 app)" "$(tab w1:t1 today),$(tab w1:t2 '🟢old'),$(tab w1:t3 yesterday),$(tab w1:t4 nolog)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4)"
+  log_at s1 60; log_at s2 $((2 * DAY)); log_at s3 $((DAY + 60))
+  COLUMNS=34 run "$CMD" --once --sidebar
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '  today'
+  n=$(printf '%s\n' "$output" | grep -cE 'old|yesterday|nolog') || n=0
+  [ "$n" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx '放置 3 件'
+  # The wide board still keeps the 🟢 row.
+  run "$CMD" --once
+  printf '%s\n' "$output" | grep -qF 'old'
+}
