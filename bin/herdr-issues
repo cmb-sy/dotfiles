@@ -1284,7 +1284,7 @@ TAB_ROW = "tabs"
 
 
 def switch_tab():
-    # 全体 lists every row, 今日 only today's; a reload on new code keeps the tab.
+    # spaces lists every row, 今日 only today's; a reload on new code keeps the tab.
     TAB["now"] = TABS[(TABS.index(TAB["now"]) + 1) % len(TABS)]
     SHOW["all"] = TAB["now"] == TABS[1]
     os.environ["HERDR_ISSUES_TAB"] = TAB["now"]
@@ -1321,34 +1321,40 @@ def sidebar_table(rows, t, band=None):
 
 
 # herdr's own marks for an agent state, and their colours.
-SPACE_DOT = {"working": ("⠿", "32"), "blocked": ("●", "31"), "done": ("●", "36"),
-             "idle": ("○", "90")}
+SPACE_DOT = {"working": ("⠿", "33"), "blocked": ("●", "31"), "done": ("●", "36"),
+             "idle": ("○", "32")}
+# The same marks for a row's tag.
+TAG_DOT = {"作業中": ("⠿", "33"), "サブエージェント待ち": ("⠿", "33"), "あなた待ち": ("●", "31"),
+           "相手待ち": ("●", "36"), "未着手": ("·", "90"), "指示待ち": ("✓", "32"), "済み": ("✓", "90")}
 
 
 def spaces_table(rows, t, band=None):
-    # The 全体 tab, as herdr's sidebar has it: the workspaces with their
-    # branches, then every row, the ones waiting on the user first.
+    # The spaces tab, laid out as herdr's sidebar: the workspaces with their
+    # branches, then every row, the ones waiting on the user first, a blank
+    # line after each.
     room = max((band or SIDEBAR_WIDTH) - 4, 8)
-    heading = lambda name: ([(pad(" %s " % name, band), HEADING_STYLE)] if band else [(name, "1")], None)
-    lines = [heading("spaces")]
+    lines = [([("spaces", "1;90")], None), ([], None)]
     for wid, label, state, branch in SPACES["list"]:
         dot, style = SPACE_DOT.get(state, ("·", "90"))
         key = "ws:" + wid
-        lines.append(([("  ", None), (dot, style), (" ", None), (shorten(clean(label), room - 2), "1")], key))
-        lines.append(([("    ", None), (shorten(clean(branch) or "−", room - 2), "90")], key))
-    lines += [([], None), heading("agents")]
+        lines.append(([(dot, style), (" ", None), (shorten(clean(label), room), "1")], key))
+        lines.append(([("  ", None), (shorten(clean(branch) or "−", room), "90")], key))
+        lines.append(([], None))
+    lines += [([("agents", "1;90")], None), ([], None)]
     for r in sorted(rows, key=lambda r: (URGENCY.index(r["tag"]), -(r["last"] or 0))):
+        dot, style = TAG_DOT.get(r["tag"], ("·", "90"))
         head = shorten(clean(r["ws"]), max(room // 2, 6))
         rest = room - width(head) - 3
-        lines.append(([("  ", None), (head, "1"), (" · ", "90"),
+        lines.append(([(dot, style), (" ", None), (head, "1"), (" · ", "90"),
                        (shorten(r["marker"] + r["ident"], rest), "1")], r["key"]))
-        lines.append(([("    ", None), (r["tag"], TAG_STYLE[r["tag"]]), (" · ", "90"),
+        lines.append(([("  ", None), (r["tag"], TAG_STYLE[r["tag"]]), (" · ", "90"),
                        (when(r["last"], t), "90")], r["key"]))
+        lines.append(([], None))
     return lines
 
 
-# The sidebar's tab: 今日 (today's rows) or 全体 (spaces and every row).
-TABS = ["今日", "全体"]
+# The sidebar's tab: 今日 (today's rows) or spaces (workspaces and every row).
+TABS = ["今日", "spaces"]
 TAB = {"now": TABS[1] if os.environ.get("HERDR_ISSUES_TAB") == TABS[1] else TABS[0]}
 
 
@@ -1431,7 +1437,7 @@ def fetch_board(me):
     return t, rows, stale, None
 
 
-# The sidebar's 全体 tab: [(workspace id, label, herdr's agent state, branch)].
+# The sidebar's spaces tab: [(workspace id, label, herdr's agent state, branch)].
 SPACES = {"list": []}
 
 
@@ -1466,7 +1472,7 @@ def spaces(rows):
 VIEW = {"top": 0}
 # a switches the list between today's rows and every row.
 SHOW = {"all": os.environ.get("HERDR_ISSUES_ALL") == "1"}
-# The sidebar's 全体 tab lists every row.
+# The sidebar's spaces tab lists every row.
 if SIDEBAR and TAB["now"] == TABS[1]:
     SHOW["all"] = True
 # Set when this file changes under a running board: it starts again on the new code.
