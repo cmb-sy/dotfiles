@@ -20,11 +20,11 @@
 #   herdr-issues --jump   focus the board's workspace, first creating it or
 #                         restarting a stopped board; there is only ever one
 #   herdr-issues --sidebar
-#                         the live board narrowed for a left pane: two lines
+#                         the live board narrowed for a left split: two lines
 #                         per row (marker and issue; tag and last activity)
 #   herdr-issues --sidebar-toggle
-#                         open that pane on the left of the Claude pane of the
-#                         tab the key was pressed in, or close the tab's one
+#                         open that board in a Ghostty split on the left of
+#                         herdr, or close it; it stays put across herdr tabs
 #
 # Nothing is stored but gh answers: every redraw joins herdr's tab, agent and
 # workspace lists with the transcripts (<root>/projects/*/<session>.jsonl).
@@ -1281,7 +1281,6 @@ def table(rows, t, band=None):
 
 # Set by --sidebar: rows take two narrow lines for a pane on the left.
 SIDEBAR = os.environ.get("HERDR_ISSUES_SIDEBAR") == "1"
-SIDEBAR_LABEL = "sidebar"
 SIDEBAR_WIDTH = 34
 
 
@@ -1729,66 +1728,6 @@ def herdr_call(*args, timeout=10):
         return False
 
 
-# How often the sidebar looks for the focused tab; FOLLOW["now"] skips the wait.
-FOLLOW_EVERY = 0.4
-FOLLOW = {"now": threading.Event()}
-
-
-def focused_tab():
-    # The focused tab of the focused workspace, or "".
-    ws = next((text(w.get("workspace_id")) for w in entries("workspaces", "workspace", "list")
-               if w.get("focused")), "")
-    if not ws:
-        return ""
-    return next((text(t.get("tab_id")) for t in entries("tabs", "tab", "list", "--workspace", ws)
-                 if t.get("focused")), "")
-
-
-def follow_once(me):
-    # Move this sidebar to the left of the focused tab's Claude pane, unless
-    # it is there already or that tab has no Claude or a sidebar of its own.
-    # A move gives the pane a new id; herdr still answers to the old one,
-    # but the current id is the one to move by.
-    here = herdr("pane", "get", me)["pane"]
-    me = text(here.get("pane_id")) or me
-    tab = focused_tab()
-    if not tab or tab == text(here.get("tab_id")):
-        return
-    ws = tab.split(":", 1)[0]
-    panes = [p for p in entries("panes", "pane", "list", "--workspace", ws)
-             if text(p.get("tab_id")) == tab]
-    if any(text(p.get("label")) == SIDEBAR_LABEL for p in panes):
-        return
-    target = next((p for p in panes if p.get("agent")), None)
-    if target is None:
-        return
-    pid = text(target.get("pane_id"))
-    total = 0
-    try:
-        rects = herdr("pane", "layout", "--pane", pid)["layout"]["panes"]
-        total = int(next(p["rect"]["width"] for p in rects if text(p.get("pane_id")) == pid))
-    except (HerdrError, KeyError, TypeError, ValueError, StopIteration):
-        pass
-    ratio = "%.4f" % ((SIDEBAR_WIDTH + 1) / total) if total > SIDEBAR_WIDTH + 20 else "0.25"
-    # As in sidebar_toggle: the narrow slot stays left, and swap puts this pane there.
-    if herdr_call("pane", "move", me, "--tab", tab, "--split", "right", "--target-pane", pid,
-                  "--ratio", ratio, "--no-focus"):
-        herdr_call("pane", "swap", "--source-pane", me, "--target-pane", pid)
-
-
-def follower(wake):
-    me = os.environ.get("HERDR_PANE_ID")
-    if not me:
-        return
-    while True:
-        try:
-            follow_once(me)
-        except Exception:
-            pass
-        FOLLOW["now"].wait(FOLLOW_EVERY)
-        FOLLOW["now"].clear()
-
-
 def live():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("herdr-issues: needs a terminal; use --once", file=sys.stderr)
@@ -1822,7 +1761,7 @@ def live():
 
         threading.Thread(target=fetcher, daemon=True).start()
         if SIDEBAR:
-            threading.Thread(target=follower, args=(wake,), daemon=True).start()
+            sidebar_settle()
         fresh.wait()
         # The tab a first d marked; a second d on it closes it.
         board, dirty, armed = None, False, None
@@ -1891,12 +1830,12 @@ def live():
                     wake.set()
                 elif event[0] == "enter" and chosen[0]:
                     notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
-                    FOLLOW["now"].set()
+                    sidebar_hand_back()
                 elif event[0] == "click" and event[1] in hits:
                     key = hits[event[1]]
                     notice, until = focus(key, board), time.time() + NOTICE_FOR
                     chosen = (key, order.index(key))
-                    FOLLOW["now"].set()
+                    sidebar_hand_back()
                 # Repaint now from the rows in hand; a fetch waits for the timer.
                 dirty = True
             if stop:
@@ -1914,52 +1853,153 @@ def live():
             pass
 
 
-def sidebar_toggle(script):
-    # Close the sidebar of the tab the key was pressed in, or open one on the
-    # left of its Claude pane: herdr splits only right or down, so split, then swap.
-    import shlex
-    me = os.environ.get("HERDR_ACTIVE_PANE_ID") or os.environ.get("HERDR_PANE_ID")
-    if not me:
-        print("herdr-issues: run inside herdr", file=sys.stderr)
-        return 1
+OSASCRIPT = os.environ.get("OSASCRIPT_BIN") or "osascript"
+# The Ghostty terminal the sidebar runs in carries this title: how the
+# sidebar finds itself, and how it tells herdr's terminal from its own.
+SIDEBAR_TITLE = "herdr-sidebar"
+SIDEBAR_PID = os.path.join(CACHE, "sidebar.pid")
+
+
+def osascript(script, wait=True):
+    # Waiting: the script's output, or None when it failed. Not waiting: "".
     try:
-        here = herdr("pane", "get", me)["pane"]
-        tab, ws = text(here.get("tab_id")), text(here.get("workspace_id"))
-        panes = [p for p in entries("panes", "pane", "list", "--workspace", ws)
-                 if text(p.get("tab_id")) == tab]
-        mine = [p for p in panes if text(p.get("label")) == SIDEBAR_LABEL]
-        if mine:
-            for p in mine:
-                herdr_call("pane", "close", text(p.get("pane_id")))
+        p = subprocess.Popen([OSASCRIPT, "-e", script], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE if wait else subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        if not wait:
+            return ""
+        out, _ = p.communicate(timeout=10)
+        return out.strip() if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def sidebar_pid():
+    # The running sidebar's pid, or None: the file may outlive its process.
+    try:
+        with open(SIDEBAR_PID, encoding="ascii") as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return None
+    try:
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True,
+                             encoding="utf-8", errors="replace", timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Not startswith: a python3 that re-executes itself drops the argv[0]
+    # the bash entry gave it, and the script's path is what remains.
+    return pid if "herdr-issues" in out else None
+
+
+# Closes every sidebar split in any window and says how many there were. A
+# close shifts the list, so each pass closes one and looks again.
+CLOSE_SIDEBARS = """tell application "Ghostty"
+  set n to 0
+  repeat 20 times
+    set found to false
+    repeat with w in (every window)
+      repeat with tb in (every tab of w)
+        repeat with term in (every terminal of tb)
+          if name of term is "%s" then
+            close term
+            set n to n + 1
+            set found to true
+            exit repeat
+          end if
+        end repeat
+        if found then exit repeat
+      end repeat
+      if found then exit repeat
+    end repeat
+    if not found then exit repeat
+  end repeat
+  return n
+end tell""" % SIDEBAR_TITLE
+# A new split takes its title a moment after it opens; until then a second
+# key press would not see it. Presses this soon after an open are dropped.
+SIDEBAR_OPENING = os.path.join(CACHE, "sidebar.opening")
+OPENING_FOR = 3
+
+
+def sidebar_toggle(script):
+    # The sidebar is a Ghostty split on the left of herdr's terminal, outside
+    # herdr: switching herdr tabs neither moves it nor resizes a Claude pane.
+    # There is only ever one: any that exist are closed, else one opens.
+    import shlex
+    try:
+        if time.time() - os.stat(SIDEBAR_OPENING).st_mtime < OPENING_FOR:
             return 0
-        target = next((p for p in panes if p.get("agent")), None)
-        if target is None:
-            return 0
-        pid = text(target.get("pane_id"))
-        total = 0
+    except OSError:
+        pass
+    # Its process first, so Ghostty has nothing to ask about on close.
+    pid = sidebar_pid()
+    if pid:
         try:
-            panes_now = herdr("pane", "layout", "--pane", pid)["layout"]["panes"]
-            total = int(next(p["rect"]["width"] for p in panes_now if text(p.get("pane_id")) == pid))
-        except (HerdrError, KeyError, TypeError, ValueError, StopIteration):
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
             pass
-        # Swap trades the panes, not the slots: the split keeps the narrow
-        # slot on the left, where the new pane lands.
-        ratio = "%.4f" % ((SIDEBAR_WIDTH + 1) / total) if total > SIDEBAR_WIDTH + 20 else "0.25"
-        new = text(herdr("pane", "split", pid, "--direction", "right", "--ratio", ratio,
-                         "--no-focus")["pane"]["pane_id"])
-        # An empty HERDR_ISSUES_SELF keeps the tab's own Claude on the list.
-        steps = [("pane", "swap", "--source-pane", new, "--target-pane", pid),
-                 ("pane", "rename", new, SIDEBAR_LABEL),
-                 ("pane", "run", new, "exec env HERDR_ISSUES_SELF= %s --sidebar" % shlex.quote(script))]
-        for step in steps:
-            if not herdr_call(*step):
-                # A half-made pane would sit beside Claude as a bare shell.
-                herdr_call("pane", "close", new)
-                raise HerdrError("herdr %s failed" % " ".join(step[:2]))
-    except (HerdrError, KeyError, TypeError) as e:
-        print("herdr-issues: %s" % e, file=sys.stderr)
+    closed = osascript(CLOSE_SIDEBARS)
+    if closed is None:
+        print("herdr-issues: could not reach Ghostty", file=sys.stderr)
+        return 1
+    if pid or closed != "0":
+        return 0
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(SIDEBAR_OPENING, "w", encoding="ascii"):
+            pass
+    except OSError:
+        pass
+    command = "/bin/zsh -lc %s" % shlex.quote("HERDR_ISSUES_SELF= exec %s --sidebar" % shlex.quote(script))
+    done = osascript("""tell application "Ghostty"
+  set t to focused terminal of selected tab of front window
+  set cfg to new surface configuration
+  set command of cfg to "%s"
+  split t direction left with configuration cfg
+  focus t
+end tell""" % command.replace("\\", "\\\\").replace('"', '\\"'))
+    if done is None:
+        print("herdr-issues: could not split the Ghostty window", file=sys.stderr)
         return 1
     return 0
+
+
+def sidebar_settle():
+    # In the new split: take the title, leave the pid for the toggle, and
+    # narrow the split to SIDEBAR_WIDTH columns (Ghostty resizes in pixels,
+    # the same ones the tty reports).
+    import fcntl, struct
+    write("\x1b]2;%s\x07" % SIDEBAR_TITLE)
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(SIDEBAR_PID, "w", encoding="ascii") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
+    try:
+        _, cols, xpixel, _ = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))
+    except OSError:
+        return
+    if cols > SIDEBAR_WIDTH and xpixel:
+        osascript("""tell application "Ghostty"
+  repeat with x in (every terminal of selected tab of front window)
+    if name of x is "%s" then perform action "resize_split:left,%d" on x
+  end repeat
+end tell""" % (SIDEBAR_TITLE, (cols - SIDEBAR_WIDTH) * xpixel // cols), wait=False)
+
+
+def sidebar_hand_back():
+    # A click put the keyboard in the sidebar; give it back to herdr's terminal.
+    if SIDEBAR:
+        osascript("""tell application "Ghostty"
+  repeat with x in (every terminal of selected tab of front window)
+    if name of x is not "%s" then
+      focus x
+      exit repeat
+    end if
+  end repeat
+end tell""" % SIDEBAR_TITLE, wait=False)
 
 
 code = once() if sys.argv[1] == "once" else sidebar_toggle(sys.argv[2]) if sys.argv[1] == "toggle" else as_json() if sys.argv[1] == "json" else jump(sys.argv[2]) if sys.argv[1] == "jump" else live()

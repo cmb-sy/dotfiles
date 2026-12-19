@@ -24,8 +24,6 @@ case "\$1 \$2" in
   "workspace create") printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"; printf '%s' "\${FAKE_CREATE:-}"; exit 0 ;;
   "pane list") printf '%s' "\${FAKE_PANES:-}"; exit 0 ;;
   "pane process-info") printf '%s' "\${FAKE_PROC:-}"; exit 0 ;;
-  "pane split") printf "%s\\n" "\$*" >> "$TEST_TMPDIR/calls"; printf '%s' "\${FAKE_SPLIT:-}"; exit 0 ;;
-  "pane layout") printf '%s' "\${FAKE_LAYOUT:-}"; exit 0 ;;
   "pane get")
     if [ "\$3" = "\${FAKE_PANE_ID:-}" ]; then printf '%s' "\${FAKE_PANE:-}"; fi
     exit 0 ;;
@@ -60,7 +58,16 @@ done
 case " \${FAKE_GH_FAIL:-} " in *" \$n "*) echo "gh: no issue \$n" >&2; exit 1 ;; esac
 printf '{"title":"%s の題 %s"}\\n' "\$repo" "\$n"
 EOF
-  chmod +x "$TEST_TMPDIR/herdr" "$TEST_TMPDIR/gh"
+  # osascript: records its script; never reaches the real Ghostty.
+  cat > "$TEST_TMPDIR/osascript" <<EOF
+#!/bin/bash
+printf '%s\n---\n' "\$2" >> "$TEST_TMPDIR/osa-calls"
+# FAKE_OSA_CLOSED: how many sidebar splits the close script found.
+case "\$2" in *"close term"*) echo "\${FAKE_OSA_CLOSED:-0}" ;; esac
+exit "\${FAKE_OSA_EXIT:-0}"
+EOF
+  chmod +x "$TEST_TMPDIR/herdr" "$TEST_TMPDIR/gh" "$TEST_TMPDIR/osascript"
+  export OSASCRIPT_BIN="$TEST_TMPDIR/osascript"
   export HERDR_BIN="$TEST_TMPDIR/herdr"
   export GH_BIN="$TEST_TMPDIR/gh"
   export HERDR_ISSUES_ROOTS="$TEST_TMPDIR/acct"
@@ -1930,55 +1937,6 @@ for r in json.load(sys.stdin):
   printf '%s\n' "$output" | grep -qF '…'
 }
 
-@test "--sidebar-toggle は Claude ペインを分けて左へ入れ替え、sidebar と名付けて一覧を動かす" {
-  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"},{"pane_id":"w2:p9","tab_id":"w2:t1","agent":"claude"}]}}'
-  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"width":175}}]}}}'
-  export FAKE_SPLIT='{"result":{"pane":{"pane_id":"w1:p2"}}}'
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  [ "$(sed -n 1p "$TEST_TMPDIR/calls")" = "pane split w1:p1 --direction right --ratio 0.2000 --no-focus" ]
-  [ "$(sed -n 2p "$TEST_TMPDIR/calls")" = "pane swap --source-pane w1:p2 --target-pane w1:p1" ]
-  [ "$(sed -n 3p "$TEST_TMPDIR/calls")" = "pane rename w1:p2 sidebar" ]
-  [ "$(sed -n 4p "$TEST_TMPDIR/calls")" = "pane run w1:p2 exec env HERDR_ISSUES_SELF= $(cd "$(dirname "$CMD")" && pwd)/herdr-issues --sidebar" ]
-}
-
-@test "--sidebar-toggle はそのタブに sidebar があれば閉じるだけで、ほかのタブのものは閉じない" {
-  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"},{"pane_id":"w1:p2","tab_id":"w1:t1","label":"sidebar"},{"pane_id":"w1:p7","tab_id":"w1:t2","label":"sidebar"}]}}'
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/calls")" = "pane close w1:p2" ]
-}
-
-@test "--sidebar-toggle は herdr の外や Claude のいないタブでは何も作らない" {
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 1 ]
-  [ ! -e "$TEST_TMPDIR/calls" ]
-  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}}'
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  [ ! -e "$TEST_TMPDIR/calls" ]
-}
-
-@test "--sidebar-toggle は入れ替えに失敗したら、作ったペインを閉じて失敗を返す" {
-  export HERDR_ACTIVE_PANE_ID=w1:p1 FAKE_PANE_ID=w1:p1
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","agent":"claude"}]}}'
-  export FAKE_SPLIT='{"result":{"pane":{"pane_id":"w1:p2"}}}'
-  # The stub fails every swap.
-  sed -i '' 's|^esac$|  "pane swap") printf "%s\\n" "$*" >> "'"$TEST_TMPDIR"'/calls"; exit 1 ;;\nesac|' "$TEST_TMPDIR/herdr"
-  run --separate-stderr "$CMD" --sidebar-toggle
-  [ "$status" -eq 1 ]
-  tail -n 1 "$TEST_TMPDIR/calls" | grep -qx 'pane close w1:p2'
-  n=$(grep -c '^pane rename' "$TEST_TMPDIR/calls") || n=0
-  [ "$n" -eq 0 ]
-}
-
 @test "--sidebar は今日動いた行だけを出し、🟢・時刻の無い行・昨日の行は 放置 に数える" {
   state "$(ws w1 app)" "$(tab w1:t1 today),$(tab w1:t2 '🟢old'),$(tab w1:t3 yesterday),$(tab w1:t4 nolog)" \
     "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3),$(ag w1:t4 idle s4)"
@@ -2004,27 +1962,88 @@ for r in json.load(sys.stdin):
   [ "$n" -eq 0 ]
 }
 
-@test "--sidebar は herdr で選ばれたタブへ移り、その Claude の左に自分を入れる" {
-  export HERDR_PANE_ID=w1:p5 FAKE_PANE_ID=w1:p5
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p5","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w2","label":"lib","focused":true}]}}'
-  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"w2:t1","workspace_id":"w2","label":"gamma","focused":true,"agent_status":"idle","pane_count":1}]}}'
-  export FAKE_AGENTS='{"result":{"agents":[]}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1","agent":"claude"}]}}'
-  export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w2:p1","rect":{"width":175}}]}}}'
-  HERDR_ISSUES_SIDEBAR=1 run board 24 34 key:q
-  grep -qx 'pane move w1:p5 --tab w2:t1 --split right --target-pane w2:p1 --ratio 0.2000 --no-focus' "$TEST_TMPDIR/calls"
-  grep -qx 'pane swap --source-pane w1:p5 --target-pane w2:p1' "$TEST_TMPDIR/calls"
+@test "--sidebar-toggle は Ghostty の左の分割で --sidebar を動かし、入力を元の端末へ戻す" {
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  grep -qF 'split t direction left with configuration cfg' "$TEST_TMPDIR/osa-calls"
+  grep -qF "$(cd "$(dirname "$CMD")" && pwd)/herdr-issues --sidebar" "$TEST_TMPDIR/osa-calls"
+  grep -qF 'HERDR_ISSUES_SELF= exec' "$TEST_TMPDIR/osa-calls"
+  grep -qx '  focus t' "$TEST_TMPDIR/osa-calls"
+  [ ! -e "$TEST_TMPDIR/calls" ]
 }
 
-@test "--sidebar は選ばれたタブに sidebar があれば動かない" {
-  export HERDR_PANE_ID=w1:p5 FAKE_PANE_ID=w1:p5
-  export FAKE_PANE='{"result":{"pane":{"pane_id":"w1:p5","tab_id":"w1:t1","workspace_id":"w1"}}}'
-  export FAKE_WS='{"result":{"workspaces":[{"workspace_id":"w2","label":"lib","focused":true}]}}'
-  export FAKE_TABS='{"result":{"tabs":[{"tab_id":"w2:t1","workspace_id":"w2","label":"gamma","focused":true,"agent_status":"idle","pane_count":1}]}}'
-  export FAKE_AGENTS='{"result":{"agents":[]}}'
-  export FAKE_PANES='{"result":{"panes":[{"pane_id":"w2:p1","tab_id":"w2:t1","agent":"claude"},{"pane_id":"w2:p2","tab_id":"w2:t1","label":"sidebar"}]}}'
-  HERDR_ISSUES_SIDEBAR=1 run board 24 34 key:q
-  n=$(grep -c '^pane move' "$TEST_TMPDIR/calls" 2>/dev/null) || n=0
+@test "--sidebar-toggle は動いているサイドバーがあれば終わらせるだけで、新しく開かない" {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  pid=$!
+  echo "$pid" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  # The name shows once exec has run.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$pid" | grep -q '^herdr-issues' && break; sleep 0.1; done
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  n=$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls") || n=0
   [ "$n" -eq 0 ]
+  grep -qF 'close term' "$TEST_TMPDIR/osa-calls"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; false; fi
+}
+
+@test "--sidebar-toggle は pid の控えが別のプロセスを指していれば、それを終わらせずに開く" {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  sleep 30 &
+  pid=$!
+  echo "$pid" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  kill -0 "$pid"
+  kill "$pid"
+  grep -qF 'split t direction left' "$TEST_TMPDIR/osa-calls"
+}
+
+@test "--sidebar-toggle は Ghostty にサイドバーの枠が残っていれば、閉じるだけで開かない" {
+  FAKE_OSA_CLOSED=2 run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  n=$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar-toggle は開いた直後にもう一度押されても、2 つ目を開かない" {
+  run "$CMD" --sidebar-toggle
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  # Once the wait is over the key works again.
+  touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.opening"
+  run "$CMD" --sidebar-toggle
+  [ "$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls")" -eq 2 ]
+}
+
+@test "--sidebar-toggle は Ghostty を分けられなければ失敗を返す" {
+  FAKE_OSA_EXIT=1 run --separate-stderr "$CMD" --sidebar-toggle
+  [ "$status" -eq 1 ]
+  printf '%s' "$stderr" | grep -qF 'could not reach Ghostty'
+}
+
+@test "--sidebar は起動時に pid を置き、画素の幅が分からなければ自分を詰めない" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  HERDR_ISSUES_SIDEBAR=1 run board 24 100 wait:alpha
+  no_missed
+  [ -s "$HERDR_ISSUES_CACHE/sidebar.pid" ]
+  # The harness pty reports no pixel size, so there is nothing to resize by.
+  n=$(grep -c 'resize_split' "$TEST_TMPDIR/osa-calls" 2>/dev/null) || n=0
+  [ "$n" -eq 0 ]
+}
+
+@test "--sidebar は行を押したら入力を herdr の端末へ戻し、横長の一覧では戻さない" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
+  log_at s1 60
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:alpha click:alpha
+  no_missed
+  grep -qF 'if name of x is not "herdr-sidebar" then' "$TEST_TMPDIR/osa-calls"
+  grep -qx 'agent focus w1:ps1' "$TEST_TMPDIR/calls"
+  : > "$TEST_TMPDIR/osa-calls"
+  run board 24 100 wait:alpha click:alpha key:q
+  no_missed
+  [ ! -s "$TEST_TMPDIR/osa-calls" ]
 }
