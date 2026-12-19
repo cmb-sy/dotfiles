@@ -2055,40 +2055,6 @@ layout_at() {
   export FAKE_LAYOUT="{\"result\":{\"layout\":{\"panes\":[{\"pane_id\":\"w1:p1\",\"rect\":{\"x\":$1,\"width\":150}}]}}}"
 }
 
-@test "--sidebar-toggle は開くとき herdr 本体のサイドバーが出ていれば畳む" {
-  layout_at 26
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  grep -qF 'perform action "csi:20;6~" on term' "$TEST_TMPDIR/osa-calls"
-}
-
-@test "--sidebar-toggle は herdr 本体のサイドバーが畳まれていれば、開くときに触らない" {
-  layout_at 0
-  run "$CMD" --sidebar-toggle
-  n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
-  [ "$n" -eq 0 ]
-}
-
-@test "--sidebar-toggle は閉じるとき、畳んだ herdr 本体のサイドバーを戻す" {
-  layout_at 0
-  mkdir -p "$HERDR_ISSUES_CACHE"
-  bash -c 'exec -a herdr-issues sleep 30' &
-  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
-  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  grep -qF 'perform action "csi:20;6~" on term' "$TEST_TMPDIR/osa-calls"
-  # Already shown: left alone.
-  : > "$TEST_TMPDIR/osa-calls"
-  layout_at 26
-  bash -c 'exec -a herdr-issues sleep 30' &
-  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
-  FAKE_OSA_CLOSED=1 run "$CMD" --sidebar-toggle
-  n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
-  [ "$n" -eq 0 ]
-}
-
 @test "--sidebar は spaces タブを押すと herdr 本体のサイドバーを出して終わる" {
   state "$(ws w1 app)" "$(tab w1:t1 alpha)" "$(ag w1:t1 idle s1)"
   log_at s1 60
@@ -2123,4 +2089,20 @@ layout_at() {
   echo 2 > "$FAKE_SLOW_FILE"
   HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:読み込み中
   no_missed
+}
+
+@test "--sidebar-toggle は開くときも閉じるときも、herdr 本体のサイドバーに触らない" {
+  layout_at 26
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
+  layout_at 0
+  touch -t 202001010000 "$HERDR_ISSUES_CACHE/sidebar.opening"
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
+  [ "$n" -eq 0 ]
 }

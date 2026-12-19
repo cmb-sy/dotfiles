@@ -1911,7 +1911,8 @@ def sidebar_pid():
     except (OSError, ValueError):
         return None
     try:
-        out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True,
+        # -ww: ps cuts the line at 80 columns otherwise, before the name.
+        out = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
                              encoding="utf-8", errors="replace", timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1981,7 +1982,7 @@ def focused_pane():
 
 
 def herdr_sidebar(show):
-    # Fold herdr's own sidebar while this one is open, and bring it back after.
+    # Show or fold herdr's own sidebar: the spaces tab shows it.
     if herdr_sidebar_shown() in (None, show):
         return
     osascript("""tell application "Ghostty"
@@ -2017,7 +2018,6 @@ def sidebar_toggle(script):
         return 1
     # A split left behind by a sidebar that has ended is cleared, then one opens.
     if pid:
-        herdr_sidebar(True)
         return 0
     try:
         os.makedirs(CACHE, exist_ok=True)
@@ -2025,9 +2025,6 @@ def sidebar_toggle(script):
             pass
     except OSError:
         pass
-    # Fold herdr's sidebar first: until the new split has its title, a key
-    # meant for herdr's terminal could land in the split instead.
-    herdr_sidebar(False)
     command = "/bin/zsh -lc %s" % shlex.quote("HERDR_ISSUES_SELF= exec %s --sidebar" % shlex.quote(script))
     done = osascript("""tell application "Ghostty"
   set t to focused terminal of selected tab of front window
