@@ -63,6 +63,12 @@ EOF
   # osascript: records its script; never reaches the real Ghostty.
   cat > "$TEST_TMPDIR/osascript" <<EOF
 #!/bin/bash
+# "osascript - <zoom> <native>": the script on stdin, its arguments after.
+if [ "\$1" = - ]; then
+  printf 'args: %s %s\n%s\n---\n' "\$2" "\$3" "\$(cat)" >> "$TEST_TMPDIR/osa-calls"
+  if [ "\$2" = yes ] && [ "\${FAKE_OSA_ZOOM:-}" = absent ]; then echo absent; else echo done; fi
+  exit "\${FAKE_OSA_EXIT:-0}"
+fi
 printf '%s\n---\n' "\$2" >> "$TEST_TMPDIR/osa-calls"
 # FAKE_OSA_CLOSED: how many sidebar splits the close script found.
 # An open clears first and stops there when it found the split it just made.
@@ -1359,7 +1365,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "args=$args"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle]"
+    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle]"
   done
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
@@ -1995,7 +2001,8 @@ for r in json.load(sys.stdin):
   kill -0 "$pid"
   kill "$pid" 2>/dev/null || true
   [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
-  grep -qxF '  perform action "toggle_split_zoom" on t' "$TEST_TMPDIR/osa-calls"
+  grep -qxF 'args: yes no' "$TEST_TMPDIR/osa-calls"
+  [ -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
   n=$(grep -c 'close term' "$TEST_TMPDIR/osa-calls") || n=0
   [ "$n" -eq 0 ]
   n=$(grep -c 'split t direction left' "$TEST_TMPDIR/osa-calls") || n=0
@@ -2101,7 +2108,7 @@ for r in json.load(sys.stdin):
 # layout_at <x>: herdr's layout of the pressing pane, its panes starting at column x.
 layout_at() {
   export HERDR_ACTIVE_PANE_ID=w1:p1
-  export FAKE_LAYOUT="{\"result\":{\"layout\":{\"panes\":[{\"pane_id\":\"w1:p1\",\"rect\":{\"x\":$1,\"width\":150}}]}}}"
+  export FAKE_LAYOUT="{\"result\":{\"layout\":{\"area\":{\"height\":40,\"width\":150,\"x\":$1,\"y\":1},\"panes\":[{\"pane_id\":\"w1:p1\",\"rect\":{\"x\":$1,\"width\":150}}]}}}"
 }
 
 @test "--sidebar は spaces タブを押すと herdr 本体のサイドバーを出して終わる" {
@@ -2140,20 +2147,18 @@ layout_at() {
   no_missed
 }
 
-@test "--sidebar-toggle は開くときも閉じるときも、herdr 本体のサイドバーに触らない" {
-  layout_at 26
-  run "$CMD" --sidebar-toggle
-  [ "$status" -eq 0 ]
-  mkdir -p "$HERDR_ISSUES_CACHE"
-  bash -c 'exec -a herdr-issues sleep 30' &
-  echo "$!" > "$HERDR_ISSUES_CACHE/sidebar.pid"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$!" | grep -q '^herdr-issues' && break; sleep 0.1; done
+@test "--sidebar-toggle は隠すときと、herdr 本体のサイドバーが畳まれているときは、本体に触らない" {
   layout_at 0
-  rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
   n=$(grep -c 'csi:20;6~' "$TEST_TMPDIR/osa-calls") || n=0
   [ "$n" -eq 0 ]
+  running_sidebar
+  : > "$TEST_TMPDIR/osa-calls"
+  layout_at 26
+  run "$CMD" --sidebar-toggle
+  kill "$sb" 2>/dev/null || true
+  grep -qxF 'args: yes no' "$TEST_TMPDIR/osa-calls"
 }
 
 @test "動き続ける一覧は gh の答えを待たずに行を出し、題は届いたあとで付ける" {
@@ -2271,4 +2276,75 @@ layout_at() {
   [ "$cols" -eq 238 ]
   # The pty never narrows, so each try adds 16: at least one was added.
   [ "$px" -ge 696 ]
+}
+
+# running_sidebar: a process the toggle takes for a running sidebar; its pid in $sb.
+running_sidebar() {
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  bash -c 'exec -a herdr-issues sleep 30' &
+  sb=$!
+  echo "$sb" > "$HERDR_ISSUES_CACHE/sidebar.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -o command= -p "$sb" | grep -q '^herdr-issues' && break; sleep 0.1; done
+}
+
+@test "--sidebar-toggle は隠したサイドバーを出すとき、herdr 本体のサイドバーが出ていれば同じ一手で畳む" {
+  running_sidebar
+  : > "$HERDR_ISSUES_CACHE/sidebar.hidden"
+  layout_at 26
+  run "$CMD" --sidebar-toggle
+  kill "$sb" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF 'args: yes yes' "$TEST_TMPDIR/osa-calls"
+  [ ! -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--sidebar-toggle は隠したサイドバーを出すとき、herdr 本体のサイドバーが畳まれていれば触らない" {
+  running_sidebar
+  : > "$HERDR_ISSUES_CACHE/sidebar.hidden"
+  layout_at 0
+  run "$CMD" --sidebar-toggle
+  kill "$sb" 2>/dev/null || true
+  grep -qxF 'args: yes no' "$TEST_TMPDIR/osa-calls"
+  [ ! -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--spaces-toggle は herdr 本体のサイドバーを出すとき、出ている自作のサイドバーを同じ一手で隠す" {
+  running_sidebar
+  layout_at 0
+  run "$CMD" --spaces-toggle
+  kill "$sb" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF 'args: yes yes' "$TEST_TMPDIR/osa-calls"
+  [ -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--spaces-toggle は herdr 本体のサイドバーが出ていれば畳むだけで、自作のサイドバーは隠したまま" {
+  running_sidebar
+  : > "$HERDR_ISSUES_CACHE/sidebar.hidden"
+  layout_at 26
+  run "$CMD" --spaces-toggle
+  kill "$sb" 2>/dev/null || true
+  grep -qxF 'args: no yes' "$TEST_TMPDIR/osa-calls"
+  [ -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--spaces-toggle は自作のサイドバーが無ければ herdr 本体のサイドバーを切り替えるだけ" {
+  layout_at 0
+  run "$CMD" --spaces-toggle
+  [ "$status" -eq 0 ]
+  grep -qxF 'args: no yes' "$TEST_TMPDIR/osa-calls"
+  [ ! -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--sidebar-toggle は分割を作るとき、herdr 本体のサイドバーが出ていれば同じスクリプトで畳み、隠した印を消す" {
+  layout_at 26
+  mkdir -p "$HERDR_ISSUES_CACHE"
+  : > "$HERDR_ISSUES_CACHE/sidebar.hidden"
+  run "$CMD" --sidebar-toggle
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
+  grep -qxF '    perform action "csi:20;6~" on t' "$TEST_TMPDIR/osa-calls"
+  [ ! -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
 }

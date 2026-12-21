@@ -80,7 +80,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle]" >&2
+  echo "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle]" >&2
   exit 2
 }
 
@@ -93,41 +93,89 @@ while [ $# -gt 0 ]; do
     # The flag rides in the environment so a reload on new code keeps it.
     --sidebar) export HERDR_ISSUES_SIDEBAR=1 ;;
     --sidebar-toggle) mode=toggle ;;
+    --spaces-toggle) mode=spaces ;;
     *) usage ;;
   esac
   shift
 done
 
+# Only one sidebar shows at a time: this one or herdr's own.
 # A running sidebar in the tab in front is hidden and shown by zooming herdr's
 # terminal (the focused one, or the first that is not the sidebar) over it.
 # Making a split tells herdr of half the window before the final width, so it
 # lays out twice; a zoom is one change of width, and the sidebar stays loaded.
+# Ghostty does not say whether a split is zoomed: sidebar.hidden records it.
 # Done here, before python: loading the program takes as long as the zoom.
-if [ "$mode" = toggle ]; then
-  pid=$(cat "${HERDR_ISSUES_CACHE:-$HOME/.cache/herdr-issues}/sidebar.pid" 2>/dev/null) || pid=""
+if [ "$mode" = toggle ] || [ "$mode" = spaces ]; then
+  cache="${HERDR_ISSUES_CACHE:-$HOME/.cache/herdr-issues}"
+  pid=$(cat "$cache/sidebar.pid" 2>/dev/null) || pid=""
   case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+  running=""
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
      ps -ww -o command= -p "$pid" 2>/dev/null | grep -q herdr-issues; then
-    zoomed=$("${OSASCRIPT_BIN:-osascript}" -e 'tell application "Ghostty"
-  set tb to selected tab of front window
-  set found to false
-  repeat with term in (every terminal of tb)
-    if name of term is "herdr-sidebar" then set found to true
-  end repeat
-  if not found then return "absent"
-  set t to focused terminal of tb
-  if name of t is "herdr-sidebar" then
+    running=1
+  fi
+  # herdr's own sidebar takes room on the left: its panes' area starts right of 0.
+  native=""
+  pane="${HERDR_ACTIVE_PANE_ID:-${HERDR_PANE_ID:-}}"
+  if [ -n "$pane" ] && "${HERDR_BIN:-herdr}" pane layout --pane "$pane" 2>/dev/null |
+       grep -o '"area":{[^}]*}' | grep -q '"x":[1-9]'; then
+    native=1
+  fi
+  hidden=""
+  [ -e "$cache/sidebar.hidden" ] && hidden=1
+  # front <zoom yes|no> <native yes|no>: in the tab in front, zoom herdr's
+  # terminal over the sidebar and/or toggle herdr's sidebar. "absent" when
+  # the zoom was asked for and the tab holds no sidebar.
+  front() {
+    "${OSASCRIPT_BIN:-osascript}" - "$1" "$2" 2>/dev/null <<'OSA'
+on run argv
+  tell application "Ghostty"
+    set tb to selected tab of front window
+    set found to false
     repeat with term in (every terminal of tb)
-      if name of term is not "herdr-sidebar" then
-        set t to term
-        exit repeat
-      end if
+      if name of term is "herdr-sidebar" then set found to true
     end repeat
-  end if
-  perform action "toggle_split_zoom" on t
-  return "zoomed"
-end tell' 2>/dev/null </dev/null) || zoomed=""
-    [ "$zoomed" = zoomed ] && exit 0
+    if item 1 of argv is "yes" and not found then return "absent"
+    set t to focused terminal of tb
+    if name of t is "herdr-sidebar" then
+      repeat with term in (every terminal of tb)
+        if name of term is not "herdr-sidebar" then
+          set t to term
+          exit repeat
+        end if
+      end repeat
+    end if
+    if item 1 of argv is "yes" then perform action "toggle_split_zoom" on t
+    if item 2 of argv is "yes" then perform action "csi:20;6~" on t
+    return "done"
+  end tell
+end run
+OSA
+  }
+  if [ "$mode" = spaces ]; then
+    # Showing herdr's sidebar hides this one first; folding it leaves this one hidden.
+    if [ -z "$native" ] && [ -n "$running" ] && [ -z "$hidden" ] &&
+       [ "$(front yes yes)" = done ]; then
+      mkdir -p "$cache" && : >| "$cache/sidebar.hidden"
+    else
+      front no yes >/dev/null
+    fi
+    exit 0
+  fi
+  if [ -n "$running" ]; then
+    if [ -n "$hidden" ]; then
+      # Shown again, with herdr's own folded in the same step.
+      fold=no
+      [ -n "$native" ] && fold=yes
+      if [ "$(front yes "$fold")" = done ]; then
+        rm -f "$cache/sidebar.hidden"
+        exit 0
+      fi
+    elif [ "$(front yes no)" = done ]; then
+      mkdir -p "$cache" && : >| "$cache/sidebar.hidden"
+      exit 0
+    fi
   fi
 fi
 
@@ -1950,6 +1998,8 @@ OSASCRIPT = os.environ.get("OSASCRIPT_BIN") or "osascript"
 # sidebar finds itself, and how it tells herdr's terminal from its own.
 SIDEBAR_TITLE = "herdr-sidebar"
 SIDEBAR_PID = os.path.join(CACHE, "sidebar.pid")
+# Present while herdr's terminal is zoomed over the sidebar (bin's shell part).
+SIDEBAR_HIDDEN = os.path.join(CACHE, "sidebar.hidden")
 # Pixels a column takes, as the last sidebar measured it: the next open
 # narrows its split by this before anything runs in it.
 SIDEBAR_CELL = os.path.join(CACHE, "sidebar.cell")
@@ -2165,6 +2215,9 @@ def sidebar_toggle(script):
     narrow = ""
     if cols and px > 0:
         narrow = '    perform action "resize_split:left,%d" on s\n' % px
+    # Only one sidebar shows: herdr's own folds as this one opens.
+    if herdr_sidebar_shown():
+        narrow = '    perform action "%s" on t\n' % HERDR_SIDEBAR_KEY + narrow
     done = osascript(("""tell application "Ghostty"
 """ + CLOSE_LOOP + """  if %s then return "closed"
   try
@@ -2194,7 +2247,12 @@ end tell""") % (close_names() + ("n > 0" if opening else "false",
             f.write(done)
     except OSError:
         pass
-    if narrow:
+    # A new split is not zoomed over.
+    try:
+        os.remove(SIDEBAR_HIDDEN)
+    except OSError:
+        pass
+    if cols and px > 0:
         write_fit(cols, px)
     return 0
 

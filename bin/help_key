@@ -39,7 +39,7 @@ show_ghostty() {
   kv "Cmd+Ctrl+H"         "This cheat sheet in a herdr pane (q to close)"
   kv "Cmd+Ctrl+Up"        "Issue board (herdr-issues): click a row to jump, dd closes that tab"
   kv "Cmd+Ctrl+Left"      "Today's rows in a pane on the left (sidebar)"
-  kv "Cmd+Ctrl+S"         "Fold or unfold the herdr sidebar"
+  kv "Cmd+Ctrl+S"         "herdr sidebar (hides today's rows)"
   kv "Cmd+Ctrl+Right"     "Time and Claude state in a right pane"
   kv "Cmd+Ctrl+Shift+Left"  "Widen that right pane"
   kv "Cmd+Ctrl+Shift+Right" "Narrow that right pane"

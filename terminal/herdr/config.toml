@@ -9,7 +9,7 @@ new_tab = "ctrl+f10"            # Cmd+Opt+T
 close_workspace = "shift+f10"   # Cmd+Opt+W
 previous_workspace = "ctrl+f11" # Cmd+Opt+Shift+Up / fn+Cmd+Up
 next_workspace = "ctrl+f12"     # Cmd+Opt+Shift+Down / fn+Cmd+Down
-toggle_sidebar = "ctrl+shift+f9" # Cmd+Ctrl+S
+toggle_sidebar = "ctrl+shift+f9" # sent by herdr-issues --spaces-toggle
 
 # lazygit in a throwaway pane: opens on Cmd+Ctrl+G, closes when lazygit exits.
 # Lets git state be reviewed visually instead of reading raw diffs.
@@ -112,3 +112,9 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-progress narrower"'
 key = "shift+alt+f8"            # Cmd+Ctrl+Left
 type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-toggle"'
+
+# herdr's own sidebar, or fold it; today's rows hide as it shows.
+[[keys.command]]
+key = "shift+alt+f10"           # Cmd+Ctrl+S
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --spaces-toggle"'
