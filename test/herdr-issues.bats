@@ -1934,7 +1934,7 @@ for r in json.load(sys.stdin):
   log_at s1 60; log_at s2 120
   COLUMNS=34 run "$CMD" --once --sidebar
   [ "$status" -eq 0 ]
-  printf '%s\n' "$output" | grep -q '^  🟢 #12 ログイン修正'
+  printf '%s\n' "$output" | grep -q '^  🟢 #12 ログイン'
   printf '%s\n' "$output" | grep -qx '    作業中 · 1分前'
   printf '%s\n' "$output" | grep -qx '  beta'
   printf '%s\n' "$output" | grep -qx '    指示待ち · 2分前'
@@ -2189,20 +2189,20 @@ layout_at() {
   echo 10 > "$HERDR_ISSUES_CACHE/sidebar.cell"
   run "$CMD" --sidebar-toggle
   [ "$status" -eq 0 ]
-  # herdr is 238 columns: each half 119, less 34, at 10 pixels a column.
-  grep -qx '    perform action "resize_split:left,850" on s' "$TEST_TMPDIR/osa-calls"
+  # herdr is 238 columns: each half 119, less 22, at 10 units a column.
+  grep -qx '    perform action "resize_split:left,970" on s' "$TEST_TMPDIR/osa-calls"
 }
 
 @test "--sidebar-toggle は 1 桁の画素数の控えが無いか壊れていれば 8 を使い、herdr の幅が分からなければ詰めない" {
   layout_at 0
   export FAKE_LAYOUT='{"result":{"layout":{"panes":[{"pane_id":"w1:p1","rect":{"x":0,"width":134}}]}}}'
   run "$CMD" --sidebar-toggle
-  grep -qx '    perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    perform action "resize_split:left,360" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
   rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   echo 999 > "$HERDR_ISSUES_CACHE/sidebar.cell"
   run "$CMD" --sidebar-toggle
-  grep -qx '    perform action "resize_split:left,264" on s' "$TEST_TMPDIR/osa-calls"
+  grep -qx '    perform action "resize_split:left,360" on s' "$TEST_TMPDIR/osa-calls"
   : > "$TEST_TMPDIR/osa-calls"
   rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   unset FAKE_LAYOUT HERDR_ACTIVE_PANE_ID
@@ -2259,9 +2259,9 @@ layout_at() {
   rm -f "$HERDR_ISSUES_CACHE/sidebar.id"
   echo "200 693" > "$HERDR_ISSUES_CACHE/sidebar.fit"
   run "$CMD" --sidebar-toggle
-  # 238 columns: each half 119, less 34, at 8 pixels a column.
-  grep -qx '    perform action "resize_split:left,680" on s' "$TEST_TMPDIR/osa-calls"
-  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.fit")" = "238 680" ]
+  # 238 columns: each half 119, less 22, at 8 units a column.
+  grep -qx '    perform action "resize_split:left,776" on s' "$TEST_TMPDIR/osa-calls"
+  [ "$(cat "$HERDR_ISSUES_CACHE/sidebar.fit")" = "238 776" ]
 }
 
 @test "--sidebar は起動時に幅を直したら、その分を画素数の控えに足して次の開きに渡す" {
@@ -2269,8 +2269,8 @@ layout_at() {
   log_at s1 60
   mkdir -p "$HERDR_ISSUES_CACHE"
   echo "238 680" > "$HERDR_ISSUES_CACHE/sidebar.fit"
-  # 36 columns of 8 pixels: two too wide, so 16 more pixels were needed.
-  BOARD_XPIXEL=288 HERDR_ISSUES_SIDEBAR=1 run board 24 36 wait:alpha "exec:sleep 0.6"
+  # 24 columns at 8 units a column: two too wide, so 16 more units were needed.
+  BOARD_XPIXEL=192 HERDR_ISSUES_SIDEBAR=1 run board 24 24 wait:alpha "exec:sleep 0.6"
   grep -qF 'perform action "resize_split:left,16" on x' "$TEST_TMPDIR/osa-calls"
   read -r cols px < "$HERDR_ISSUES_CACHE/sidebar.fit"
   [ "$cols" -eq 238 ]

@@ -1391,7 +1391,10 @@ TAB_ROW = "tabs"
 
 # Set by --sidebar: rows take two narrow lines for a pane on the left.
 SIDEBAR = os.environ.get("HERDR_ISSUES_SIDEBAR") == "1"
-SIDEBAR_WIDTH = 34
+# herdr's own sidebar is 26 columns and Ghostty's divider about 4: at 22 the
+# Claude pane keeps its width when one sidebar replaces the other, so it does
+# not reflow.
+SIDEBAR_WIDTH = 22
 
 
 def sidebar_table(rows, t, band=None):
@@ -2023,7 +2026,7 @@ def cell_pixels():
     try:
         with open(SIDEBAR_CELL, encoding="ascii") as f:
             px = int(f.read().strip())
-        return px if 3 <= px <= 40 else CELL_DEFAULT
+        return px if 1 <= px <= 40 else CELL_DEFAULT
     except (OSError, ValueError):
         return CELL_DEFAULT
 
@@ -2274,12 +2277,6 @@ def sidebar_settle():
     except OSError:
         return
     if cols and xpixel:
-        try:
-            with open(SIDEBAR_CELL, "w", encoding="ascii") as f:
-                f.write(str(round(xpixel / cols)))
-        except OSError:
-            pass
-    if cols and xpixel:
         threading.Thread(target=fit_width, args=(xpixel / cols, 3, True), daemon=True).start()
 
 
@@ -2311,17 +2308,25 @@ def fit_width(cell, tries=3, learn=False):
 
 
 def fit_steps(cell, tries, learn):
+    # Ghostty moves a divider in its own units (points, not the tty's pixels):
+    # each move measures how many columns it made and corrects the units per
+    # column, which the next open starts from.
     import fcntl, struct
+
+    def columns():
+        return struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))[1]
+
+    unit = cell_pixels()
     for _ in range(tries):
         time.sleep(0.3)
         try:
-            cols = struct.unpack("HHHH", fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8))[1]
+            cols = columns()
         except OSError:
             return
         if cols == SIDEBAR_WIDTH:
             return
         way = "left" if cols > SIDEBAR_WIDTH else "right"
-        move = max(1, round(abs(cols - SIDEBAR_WIDTH) * cell))
+        move = max(1, round(abs(cols - SIDEBAR_WIDTH) * unit))
         fit = read_fit() if learn else None
         if fit:
             write_fit(fit[0], max(1, fit[1] + (move if way == "left" else -move)))
@@ -2330,6 +2335,18 @@ def fit_steps(cell, tries, learn):
     if name of x is "%s" then perform action "resize_split:%s,%d" on x
   end repeat
 end tell""" % (SIDEBAR_TITLE, way, move))
+        time.sleep(0.15)
+        try:
+            moved = abs(cols - columns())
+        except OSError:
+            return
+        if moved:
+            unit = move / moved
+            try:
+                with open(SIDEBAR_CELL, "w", encoding="ascii") as f:
+                    f.write(str(max(1, round(unit))))
+            except OSError:
+                pass
 
 
 def sidebar_hand_back():
