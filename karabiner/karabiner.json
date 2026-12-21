@@ -12,48 +12,48 @@
             "complex_modifications": {
                 "rules": [
                     {
-                        "description": "Ghostty: Cmd+Ctrl+Shift だけを押して離すと issue 一覧（ctrl+F9 を送り、herdr の --jump へ。最後に押した修飾キーを離した時点で、ほかのキーが押されていなければ）",
+                        "description": "Ghostty: Cmd+Ctrl+Shift だけを押して離すと issue 一覧（Ghostty に ctrl+F9 の CSI を直接書かせ、herdr の --jump へ。キーで送ると残りの修飾キーが混ざるため。最後に押した修飾キーを離した時点で、ほかのキーが押されていなければ）",
                         "manipulators": [
                             {
                                 "type": "basic",
                                 "from": { "key_code": "left_shift", "modifiers": { "mandatory": ["command", "control"] } },
                                 "to": [{ "key_code": "left_shift" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             },
                             {
                                 "type": "basic",
                                 "from": { "key_code": "right_shift", "modifiers": { "mandatory": ["command", "control"] } },
                                 "to": [{ "key_code": "right_shift" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             },
                             {
                                 "type": "basic",
                                 "from": { "key_code": "left_command", "modifiers": { "mandatory": ["control", "shift"] } },
                                 "to": [{ "key_code": "left_command" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             },
                             {
                                 "type": "basic",
                                 "from": { "key_code": "right_command", "modifiers": { "mandatory": ["control", "shift"] } },
                                 "to": [{ "key_code": "right_command" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             },
                             {
                                 "type": "basic",
                                 "from": { "key_code": "left_control", "modifiers": { "mandatory": ["command", "shift"] } },
                                 "to": [{ "key_code": "left_control" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             },
                             {
                                 "type": "basic",
                                 "from": { "key_code": "right_control", "modifiers": { "mandatory": ["command", "shift"] } },
                                 "to": [{ "key_code": "right_control" }],
-                                "to_if_alone": [{ "key_code": "f9", "modifiers": ["control"] }],
+                                "to_if_alone": [{ "shell_command": "/usr/bin/osascript -e 'tell application \"Ghostty\" to perform action \"csi:20;5~\" on focused terminal of selected tab of front window'" }],
                                 "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.mitchellh\\.ghostty$"] }]
                             }
                         ]
