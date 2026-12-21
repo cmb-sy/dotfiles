@@ -25,10 +25,10 @@ key = "shift+f9"                # Cmd+Ctrl+H
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/help_key | less -R"'
 
-# Issue board: Cmd+Ctrl+Up focuses it, creating or restarting it when needed.
+# Issue board: Cmd+Ctrl+Shift+Up focuses it, creating or restarting it when needed.
 # The throwaway pane closes as soon as --jump returns.
 [[keys.command]]
-key = "ctrl+f9"                 # Cmd+Ctrl+Up
+key = "ctrl+f9"                 # Cmd+Ctrl+Shift+Up
 type = "pane"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --jump"'
 
@@ -112,6 +112,17 @@ command = 'sh -c "$HOME/dotfiles/bin/herdr-progress narrower"'
 key = "shift+alt+f8"            # Cmd+Ctrl+Left
 type = "shell"
 command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-toggle"'
+
+# Today's rows: the tab of the row above or below.
+[[keys.command]]
+key = "ctrl+alt+f9"             # Cmd+Ctrl+Up
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-step up"'
+
+[[keys.command]]
+key = "shift+alt+f9"            # Cmd+Ctrl+Down
+type = "shell"
+command = 'sh -c "$HOME/dotfiles/bin/herdr-issues --sidebar-step down"'
 
 # herdr's own sidebar, or fold it; today's rows hide as it shows.
 [[keys.command]]

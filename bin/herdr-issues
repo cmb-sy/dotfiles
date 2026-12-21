@@ -80,7 +80,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle]" >&2
+  echo "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle | --sidebar-step up|down]" >&2
   exit 2
 }
 
@@ -94,6 +94,9 @@ while [ $# -gt 0 ]; do
     --sidebar) export HERDR_ISSUES_SIDEBAR=1 ;;
     --sidebar-toggle) mode=toggle ;;
     --spaces-toggle) mode=spaces ;;
+    # Up or down: the running sidebar moves its cursor and goes to that tab.
+    --sidebar-step)
+      case "${2:-}" in up|down) mode=step; step=$2; shift ;; *) usage ;; esac ;;
     *) usage ;;
   esac
   shift
@@ -106,6 +109,17 @@ done
 # lays out twice; a zoom is one change of width, and the sidebar stays loaded.
 # Ghostty does not say whether a split is zoomed: sidebar.hidden records it.
 # Done here, before python: loading the program takes as long as the zoom.
+# A step is a signal to the running sidebar, which has the rows in hand:
+# USR1 for the row above, USR2 for the one below. No sidebar, nothing to do.
+if [ "$mode" = step ]; then
+  pid=$(cat "${HERDR_ISSUES_CACHE:-$HOME/.cache/herdr-issues}/sidebar.pid" 2>/dev/null) || pid=""
+  case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
+  if kill -0 "$pid" 2>/dev/null && ps -ww -o command= -p "$pid" 2>/dev/null | grep -q herdr-issues; then
+    if [ "$step" = up ]; then kill -USR1 "$pid"; else kill -USR2 "$pid"; fi
+  fi
+  exit 0
+fi
+
 if [ "$mode" = toggle ] || [ "$mode" = spaces ]; then
   cache="${HERDR_ISSUES_CACHE:-$HOME/.cache/herdr-issues}"
   pid=$(cat "$cache/sidebar.pid" 2>/dev/null) || pid=""
@@ -1753,6 +1767,23 @@ def row_of(key, board):
     return next((r for r in (board[1] if board else []) if r.get("key") == key), None)
 
 
+def active_tab():
+    # The tab herdr shows: the focused workspace's active tab.
+    try:
+        ws = next((w for w in entries("workspaces", "workspace", "list") if w.get("focused")), None)
+    except Exception:
+        return ""
+    return text(ws.get("active_tab_id")) if ws else ""
+
+
+def row_index(order, board, tab):
+    # Where in the cursor's order the row of that tab is, or None.
+    if not tab:
+        return None
+    return next((i for i, key in enumerate(order)
+                 if (row_of(key, board) or {}).get("tab") == tab), None)
+
+
 def focus(key, board):
     # The pane behind the row's tag through herdr's agent focus; the row's tab
     # when there is no pane or herdr cannot focus it. A row without a tab has
@@ -1862,6 +1893,23 @@ def live():
     # Closing the tab or a kill still runs the restore below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+    # --sidebar-step: USR1 the row above, USR2 the one below. The pipe wakes
+    # the loop out of select.
+    steps, (wake_r, wake_w) = [], os.pipe()
+    os.set_blocking(wake_w, False)
+
+    def stepped(n):
+        def handler(*_):
+            steps.append(n)
+            try:
+                os.write(wake_w, b".")
+            except OSError:
+                pass
+        return handler
+
+    if SIDEBAR:
+        signal.signal(signal.SIGUSR1, stepped(-1))
+        signal.signal(signal.SIGUSR2, stepped(1))
     try:
         tty.setraw(fd)
         write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h")
@@ -1911,7 +1959,24 @@ def live():
                 size = os.get_terminal_size()
                 hits, order, chosen = draw(board, size, chosen, armed is not None, notice)
                 dirty = False
-            ready, _, _ = select.select([fd], [], [], 0.1)
+            try:
+                ready, _, _ = select.select([fd, wake_r], [], [], 0.1)
+            except InterruptedError:
+                ready = []
+            if wake_r in ready:
+                os.read(wake_r, 64)
+                ready.remove(wake_r)
+            while steps and order:
+                # From the row of the tab herdr shows, if it has one: a tab
+                # changed some other way is where the step starts.
+                at = row_index(order, board, active_tab())
+                index = ((chosen[1] if at is None else at) + steps.pop(0)) % len(order)
+                chosen = (order[index], index)
+                notice, until = focus(chosen[0], board), time.time() + NOTICE_FOR
+                dirty = True
+            del steps[:]
+            if dirty:
+                continue
             if not ready:
                 try:
                     if os.stat(source).st_mtime != born:

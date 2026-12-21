@@ -1365,7 +1365,7 @@ no_missed() { [ "$(printf '%s\n' "$output" | grep -c '^missed=')" -eq 0 ]; }
     echo "args=$args"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
-    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle]"
+    printf '%s' "$stderr" | grep -qF "usage: herdr-issues [--once | --json | --jump | --sidebar | --sidebar-toggle | --spaces-toggle | --sidebar-step up|down]"
   done
   [ ! -e "$TEST_TMPDIR/calls" ]
 }
@@ -2347,4 +2347,27 @@ running_sidebar() {
   [ "$(grep -cx -- '---' "$TEST_TMPDIR/osa-calls")" -eq 1 ]
   grep -qxF '    perform action "csi:20;6~" on t' "$TEST_TMPDIR/osa-calls"
   [ ! -e "$HERDR_ISSUES_CACHE/sidebar.hidden" ]
+}
+
+@test "--sidebar-step は動いているサイドバーに合図し、サイドバーは上下の行のタブへ移る" {
+  state "$(ws w1 app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta),$(tab w1:t3 gamma)" \
+    "$(ag w1:t1 idle s1),$(ag w1:t2 idle s2),$(ag w1:t3 idle s3)"
+  log_at s1 60; log_at s2 120; log_at s3 180
+  # Down from alpha is beta; up from beta is alpha; up from alpha wraps to gamma.
+  # (The tab line is in reverse video too, so the calls show the cursor.)
+  HERDR_ISSUES_SIDEBAR=1 run board 24 34 wait:gamma \
+    "exec:$CMD --sidebar-step down" "exec:sleep 0.4" \
+    "exec:$CMD --sidebar-step up" "exec:sleep 0.4" \
+    "exec:$CMD --sidebar-step up" "exec:sleep 0.4"
+  [ "$(cat "$TEST_TMPDIR/calls")" = "$(printf 'agent focus w1:ps2\nagent focus w1:ps1\nagent focus w1:ps3')" ]
+}
+
+@test "--sidebar-step はサイドバーが無ければ何もせず 0 で終わり、上下以外は使い方を出す" {
+  run "$CMD" --sidebar-step up
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/calls" ]
+  run --separate-stderr "$CMD" --sidebar-step left
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$CMD" --sidebar-step
+  [ "$status" -eq 2 ]
 }
