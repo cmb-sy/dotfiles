@@ -309,15 +309,19 @@ cover() {
   grep -qF -- '--ask' "$SK/SKILL.md"
   [ "$(grep -cF '資料ごとに毎回聞く' "$SK/SKILL.md")" -eq 0 ]
   [ "$(grep -cF '次の 3 つを聞く' "$SK/SKILL.md")" -eq 0 ]
+  grep -qF 'references/update.md' "$SK/SKILL.md"
+  for word in edit_version of_type createdAt '`keep`'; do grep -qF "$word" "$SK/references/update.md"; done
 }
 
 @test "CLAUDE.md の承認と経路の問いは、make-artifacts を例外にしている" {
   CM="$REPO_DIR/claude/CLAUDE.md"
-  sed -n '/^\*\*問わずに進める場合\*\*/,/^\*\*「いきなり実装」/p' "$CM" | grep -qF 'make-artifacts'
+  sed -n '/^\*\*問わずに進める場合\*\*/,/^\*\*「いきなり実装」/p' "$CM" | grep -F 'make-artifacts' | grep -qF 'writing-plans は挟まない'
   sed -n '/^# 外向き操作の承認ゲート/,/^# マルチエージェント/p' "$CM" | grep -qF 'make-artifacts'
 }
 
 @test "資料を渡したあと、issue へのリンクは OK を待ってから貼る" {
   grep -qF 'gh issue comment' "$SK/SKILL.md"
   grep -qF 'OK の返事が来るまで貼らない' "$SK/SKILL.md"
+  grep -qF '"issueLink": "asked"' "$SK/SKILL.md"
+  grep -qF -- '--body-file' "$SK/SKILL.md"
 }

@@ -173,7 +173,7 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 - 質問・説明・調査の依頼
 - 進行中の作業の継続
 - 小さい変更（1〜2 ファイル、backend/API・infrastructure・セキュリティ/ガード機構に触れない。例: CSS の修正、文言の修正）。「いきなり実装」で進め、完了報告の先頭に `経路: いきなり実装（小さい変更のため確認を省略）` と1行書いて事後報告する。途中で 3 ファイル以上や backend/API への変更が要ると分かったら、その時点で止めて経路を問う
-- make-artifacts でのスライド作りと、その直し（`--ask` を付けたときも、経路は問わない）
+- make-artifacts でのスライド作りと、その直し（`--ask` を付けたときも、経路は問わない。ページ割りの一覧を計画とみなし、brainstorming と writing-plans は挟まない）
 
 **「いきなり実装」が飛ばすのは計画だけ**。飛ばすのは brainstorming / writing-plans と、着手前の設計提示・承認のみ。**テスト・linter・型チェック（実装規律）、独立 verification（Verification Contract）、外向き操作の承認ゲート、破壊的操作の禁止は飛ばさない。**
 
