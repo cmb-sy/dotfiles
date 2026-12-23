@@ -13,7 +13,7 @@ python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm/tools/llm-scope/sco
 
 - 動いていなければ切り離して起動し、ブラウザで http://127.0.0.1:8766/ を開く。動いていれば開くだけ
 - Claude のセッションを閉じても画面は動き続ける
-- 別の llama-server を見るときは `--target http://127.0.0.1:<番号>`、鍵が要れば `--api-key <鍵>` を足す。鍵は会話や報告に書かない
+- 別の llama-server を見るときは `--target http://127.0.0.1:<番号>` を足す。鍵が要れば、引数でなく環境変数 `LLM_SCOPE_API_KEY` で渡す（引数は ps に見える）。鍵は会話や報告に書かない
 - 終わったら URL だけを報告する
 
 ## 止める
