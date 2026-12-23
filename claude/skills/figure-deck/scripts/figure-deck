@@ -12,9 +12,13 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 usage() { echo "使い方: figure-deck <deck.py> [--no-pdf] | --icons [語]" >&2; exit 2; }
+# Nothing in the caller's folder may choose the packages or be imported: a deck
+# is often built in a folder that holds files from elsewhere.
 py() {
-  PYTHONPATH="$here" PYTHONDONTWRITEBYTECODE=1 uv run --quiet --no-project \
-    --with python-pptx==1.0.2 --with pillow --with resvg-py==0.5.0 python "$@"
+  PYTHONPATH="$here" PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1 \
+    uv run --quiet --no-project --no-config --directory "$here" \
+    --default-index https://pypi.org/simple \
+    --with python-pptx==1.0.2 --with pillow==13.0.0 --with resvg-py==0.5.0 python "$@"
 }
 
 [ $# -ge 1 ] && [ $# -le 2 ] || usage

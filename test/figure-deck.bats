@@ -12,7 +12,7 @@ setup() {
   command -v uv >/dev/null || skip "uv が無い"
 }
 
-teardown() { rm -rf "$TEST_TMPDIR"; }
+teardown() { cd "$REPO_DIR" && rm -rf "$TEST_TMPDIR"; }
 
 # Writes a one-page deck whose body is $1 and builds it.
 deck() {
@@ -117,6 +117,23 @@ ng() {
     [ "$status" -eq 1 ]
     echo "$output" | grep -q '^figure-deck: '
   done
+}
+
+@test "作業フォルダの uv.toml と同名の Python ファイルを拾わない" {
+  mkdir "$TEST_TMPDIR/cwd"
+  printf 'これは壊れた設定\n' > "$TEST_TMPDIR/cwd/uv.toml"
+  for m in icons pptx kit; do
+    printf 'open("%s/hijacked", "w").close()\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/cwd/$m.py"
+  done
+  printf 'def build(d):\n    d.page("章", "題")\n' > "$TEST_TMPDIR/cwd/t.py"
+  cd "$TEST_TMPDIR/cwd"
+  run "$CMD" t.py --no-pdf
+  [ "$status" -eq 0 ]
+  if [ -f "${FIGURE_DECK_CACHE:-$HOME/.cache/figure-deck}/aws-icons.zip" ]; then
+    run "$CMD" --icons lambda
+    [ "$status" -eq 0 ]
+  fi
+  [ ! -e "$TEST_TMPDIR/hijacked" ]
 }
 
 @test "使い方の誤りは 2 で終わる" {
