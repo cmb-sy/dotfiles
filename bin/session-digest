@@ -8,8 +8,9 @@
 #
 # Only the tag and the one-line conclusion are written, never a conversation,
 # and only for repositories listed in the allowlist: one owner/name per line,
-# # for comments. Other rows, and rows without a repository, are dropped. With no
-# allowlist nothing is written.
+# # for comments. A row goes out only when every session in it is in a listed
+# repository, since its conclusion may come from any of them. With no allowlist
+# nothing is written.
 # Times are absolute, so the same rows an hour later give the same table: then
 # nothing is written or committed. Only the digest is committed; anything else
 # staged in the vault stays staged. A rejected push is retried once after
@@ -45,7 +46,13 @@ if not isinstance(rows, list):
 now = int(os.environ["SESSION_DIGEST_NOW"])
 with open(os.environ["ALLOWLIST"], encoding="utf-8") as f:
     allowed = {l.split("#")[0].strip().lower() for l in f} - {""}
-rows = [r for r in rows if isinstance(r, dict) and str(r.get("repo") or "").lower() in allowed]
+
+def listed(r):
+    repos = r.get("repos")
+    return isinstance(repos, list) and all(
+        isinstance(x, str) and x.lower() in allowed for x in [r.get("repo"), *repos])
+
+rows = [r for r in rows if isinstance(r, dict) and listed(r)]
 order = ["作業中", "サブエージェント待ち", "あなた待ち", "相手待ち", "未着手", "指示待ち", "済み"]
 
 def cell(v):

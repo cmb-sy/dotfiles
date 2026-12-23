@@ -13,6 +13,8 @@
 #                         (160 when unset; the terminal width on a tty)
 #   herdr-issues --json   print every row once as a JSON array and exit, for
 #                         other tools: {"repo": "owner/name" or null,
+#                         "repos": every repository its sessions and issue
+#                         belong to, null among them for an unknown one,
 #                         "number": int or null, "tag": the tag's word without
 #                         【】, "summary": str, "age_seconds": int, or null for
 #                         a dxp row without a tab}; no colour, no cutting, and
@@ -960,6 +962,7 @@ def build(t, me):
                 if at is not None and (mine is None or at > mine):
                     mine, own = at, p
             staff.append({"pane": text(a.get("pane_id")), "last": mine, "path": own,
+                          "repo": repo_of(text(a.get("cwd"))),
                           "status": clean(text(a.get("agent_status")))})
         # The marker leads the label, so the issue is read from what follows it.
         marker, label = split_marker(clean(text(tab.get("label"))), marks)
@@ -1463,7 +1466,11 @@ def as_json():
     except HerdrError as e:
         print("herdr-issues: %s" % e, file=sys.stderr)
         return 0
-    print(json.dumps([{"repo": r["origin"], "number": r["number"], "tag": r["tag"],
+    # The summary may come from any session of the row, not only the one that
+    # names "repo", so a reader that filters by repository needs all of them.
+    repos = lambda r: list(dict.fromkeys(
+        [r["origin"]] + ([r["repo"]] if r["repo"] else []) + [a["repo"] for a in r["agents"]]))
+    print(json.dumps([{"repo": r["origin"], "repos": repos(r), "number": r["number"], "tag": r["tag"],
                        "summary": r["summary"],
                        "age_seconds": None if r["last"] is None else max(0, int(t - r["last"]))}
                       for r in rows], ensure_ascii=False))

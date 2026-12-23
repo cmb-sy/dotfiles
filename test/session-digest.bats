@@ -36,9 +36,9 @@ teardown() { rm -rf "$TEST_TMPDIR"; }
 
 rows() { printf '%s' "$1" > "$FAKE_JSON"; }
 
-ONE='[{"repo":"example-org/app","number":2418,"tag":"相手待ち","summary":"レビューを依頼済み","age_seconds":3600},
- {"repo":"cmb-sy/dotfiles","number":null,"tag":"作業中","summary":"a | b\nc","age_seconds":60},
- {"repo":null,"number":7,"tag":"未着手","summary":"","age_seconds":null}]'
+ONE='[{"repo":"example-org/app","repos":["example-org/app"],"number":2418,"tag":"相手待ち","summary":"レビューを依頼済み","age_seconds":3600},
+ {"repo":"cmb-sy/dotfiles","repos":["cmb-sy/dotfiles"],"number":null,"tag":"作業中","summary":"a | b\nc","age_seconds":60},
+ {"repo":null,"repos":[null],"number":7,"tag":"未着手","summary":"","age_seconds":null}]'
 
 @test "rows become a table, working first, with issue links and absolute times" {
   rows "$ONE"
@@ -88,10 +88,10 @@ ONE='[{"repo":"example-org/app","number":2418,"tag":"相手待ち","summary":"�
 }
 
 @test "rows outside the allowlist, look-alikes and rows with no repo are dropped" {
-  rows '[{"repo":"cmb-sy/dotfiles","tag":"作業中","summary":"KEEP","age_seconds":60},
-   {"repo":"secret-org/app","tag":"作業中","summary":"LEAK1","age_seconds":60},
-   {"repo":"cmb-sy/dotfiles-work","tag":"作業中","summary":"LEAK2","age_seconds":60},
-   {"repo":null,"number":7,"tag":"未着手","summary":"LEAK3","age_seconds":null}]'
+  rows '[{"repo":"cmb-sy/dotfiles","repos":["cmb-sy/dotfiles"],"tag":"作業中","summary":"KEEP","age_seconds":60},
+   {"repo":"secret-org/app","repos":["secret-org/app"],"tag":"作業中","summary":"LEAK1","age_seconds":60},
+   {"repo":"cmb-sy/dotfiles-work","repos":["cmb-sy/dotfiles-work"],"tag":"作業中","summary":"LEAK2","age_seconds":60},
+   {"repo":null,"repos":[null],"number":7,"tag":"未着手","summary":"LEAK3","age_seconds":null}]'
   run "$CMD"
   [ "$status" -eq 0 ]
   grep -qF KEEP "$OUT"
@@ -108,4 +108,15 @@ ONE='[{"repo":"example-org/app","number":2418,"tag":"相手待ち","summary":"�
   run "$CMD"
   [ "$status" -ne 0 ]
   [ ! -e "$OUT" ]
+}
+
+@test "a row is dropped when any session in it is elsewhere, unknown or unstated" {
+  rows '[{"repo":"cmb-sy/dotfiles","repos":["cmb-sy/dotfiles","example-org/app"],"tag":"作業中","summary":"KEEP","age_seconds":60},
+   {"repo":"cmb-sy/dotfiles","repos":["cmb-sy/dotfiles","secret-org/app"],"tag":"作業中","summary":"LEAK1","age_seconds":60},
+   {"repo":"cmb-sy/dotfiles","repos":["cmb-sy/dotfiles",null],"tag":"作業中","summary":"LEAK2","age_seconds":60},
+   {"repo":"cmb-sy/dotfiles","tag":"作業中","summary":"LEAK3","age_seconds":60}]'
+  run "$CMD"
+  [ "$status" -eq 0 ]
+  grep -qF KEEP "$OUT"
+  [ "$(grep -c LEAK "$OUT")" -eq 0 ]
 }

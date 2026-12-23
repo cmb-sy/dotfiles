@@ -1776,7 +1776,7 @@ jq_rows() {
   printf '%s' "$output" | python3 -I -c '
 import json, sys
 for r in json.load(sys.stdin):
-    assert set(r) == {"repo", "number", "tag", "summary", "age_seconds"}, r
+    assert set(r) == {"repo", "repos", "number", "tag", "summary", "age_seconds"}, r
     assert isinstance(r["summary"], str) and isinstance(r["age_seconds"], int), r
     print("%s|%s|%s|%s|%s" % (r["repo"] or "null", json.dumps(r["number"]), r["tag"], r["summary"], r["age_seconds"]))'
 }
@@ -2370,4 +2370,19 @@ running_sidebar() {
   [ "$status" -eq 2 ]
   run --separate-stderr "$CMD" --sidebar-step
   [ "$status" -eq 2 ]
+}
+
+@test "--json の repos は、行に関わる会話のリポジトリを全部出し、不明なものは null にする" {
+  repo ra o/a
+  repo rb o/b
+  mkdir -p "$TEST_TMPDIR/plain"
+  state "$(ws w1 🤖app)" "$(tab w1:t1 alpha),$(tab w1:t2 beta)" \
+    "$(ag w1:t1 idle s1 "$TEST_TMPDIR/ra"),$(ag w1:t1 idle s2 "$TEST_TMPDIR/rb"),$(ag w1:t2 idle s3 "$TEST_TMPDIR/ra"),$(ag w1:t2 idle s4 "$TEST_TMPDIR/plain")"
+  log_at s1 600
+  log_at s2 60
+  log_at s3 600
+  log_at s4 60
+  run "$CMD" --json
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -c '[.[].repos] | sort')" = '[["o/a",null],["o/a","o/b"]]' ]
 }
