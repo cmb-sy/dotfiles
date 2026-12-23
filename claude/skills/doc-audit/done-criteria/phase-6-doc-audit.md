@@ -43,14 +43,14 @@ audit: required
 - fail_diagnosis_hint: frontmatter に depends-on を追加し、実在するパスを宣言する
 - depends_on_artifacts: [artifacts/diff/phase-6-doc.diff]
 
-### D6-05: doc-check 実行完了
+### D6-05: 影響ドキュメントの確認完了
 - severity: blocker
 - verify_type: automated
 - verification:
-  1. doc-check 実行ログを確認
+  1. doc-check.sh の実行ログを確認
   2. 終了コードが 0（影響なし）であること、または全影響ドキュメントの status を確認
-- pass_condition: doc-check 終了コード 0、または全影響ドキュメントの status が "updated" or "skipped"（ユーザー明示選択）
-- fail_diagnosis_hint: doc-check を再実行し、未処理のドキュメントを処理する
+- pass_condition: doc-check.sh の終了コード 0、または全影響ドキュメントの status が "updated" or "skipped"（ユーザー明示選択）
+- fail_diagnosis_hint: doc-check.sh を再実行し、未処理のドキュメントを処理する
 - depends_on_artifacts: [artifacts/doc-audit/phase-6-doc-check.log]
 
 ### D6-06: 孤立ドキュメント処理

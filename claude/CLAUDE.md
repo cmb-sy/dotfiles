@@ -155,17 +155,15 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 作業開始時、実行経路を**ユーザーに選ばせる**こと（brainstorming の入口より先に効かせる）。判定は Claude が行い、結果を推奨として提示する。決めるのはユーザー。
 
-**手順**: `AskUserQuestion` を 1 回だけ呼ぶ。header は `経路`。推奨を先頭に置きラベル末尾に「（推奨）」を付ける。**該当しうる経路だけを並べる**（プレゼンの依頼に `/debug-flow` を並べても選ばれない。選択肢が増えるほど読まれなくなる）。各選択肢には**何が得られ何が付かないか**を書く。経路名だけでは差が判断できず、実質の差は監査ゲートと証跡の有無にある。
+**手順**: `AskUserQuestion` を 1 回だけ呼ぶ。header は `経路`。推奨を先頭に置きラベル末尾に「（推奨）」を付ける。**該当しうる経路だけを並べる**（プレゼンの依頼に `/debug-quick` を並べても選ばれない。選択肢が増えるほど読まれなくなる）。各選択肢には**何が得られ何が付かないか**を書く。経路名だけでは差が判断できず、実質の差は計画・独立した確認・報告 md の有無にある。
 
 経路の答えを受けたら、作業に入る前に tab-title skill でタブ名を付ける。「タブ名を X にして」も同じ skill を使う。
 
 | 経路 | 該当 |
 |---|---|
 | `/debug-quick` | バグ起点の既定（症状+再現手順）。再現テスト→原因→最小修正→独立確認 1 回 |
-| `/debug-flow` | 大きなバグ（修正が 3 ファイル以上・API/DB/インフラ・原因が絞れない） |
-| `/feature-dev` | 仕事リポジトリで Verification Contract 発動規模（3ファイル以上・backend/API 変更・infrastructure 変更） |
 | `/pptx-dev` | プレゼン資料 |
-| superpowers 標準フロー | それ以外（dotfiles・1〜2ファイルの変更・実験・使い捨て） |
+| superpowers 標準フロー | それ以外（新機能・大きなバグ・3ファイル以上や backend/API/infrastructure の変更・dotfiles・実験） |
 | 任せきり | 計画を挟みたいが、途中で止まってほしくない作業。設計を 1 回承認したら最後まで進め、報告 md と研鑽が付く（autopilot skill） |
 | **いきなり実装** | 計画を飛ばして着手する。**常に最後の選択肢として置く**（どの作業にも該当しうる） |
 
@@ -178,13 +176,13 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 **「いきなり実装」が飛ばすのは計画だけ**。飛ばすのは brainstorming / writing-plans と、着手前の設計提示・承認のみ。**テスト・linter・型チェック（実装規律）、独立 verification（Verification Contract）、外向き操作の承認ゲート、破壊的操作の禁止は飛ばさない。**
 
-- 推奨の決め方: 迷ったら「これが壊れた時、証跡（done-criteria 監査・trace）がないと困るか？」。セキュリティ/ガード機構の変更は原則 feature-dev 側に倒す
+- 推奨の決め方: 迷ったら「これが壊れた時、設計と検証の記録がないと困るか？」。困るなら計画を挟む経路（superpowers 標準フローか任せきり）にする。セキュリティ/ガード機構の変更は原則そちらに倒す
 - ユーザーの選択はそのまま受け入れる。ツールを使うために仕事を作らない
 - 問うのは**経路だけ**。実行方式（Subagent-Driven 等）は「マルチエージェント」節どおり問わずに決める
 
 # Audit Gate（憲法）
 
-- /feature-dev, /debug-flow のフェーズ遷移時、done-criteria に定義された監査ゲートは例外なく実行すること
+- `/pptx-dev` のフェーズ遷移時、done-criteria に定義された監査ゲートは例外なく実行すること
 - audit: required → phase-auditor エージェントを起動。省略・スキップ禁止
 - audit: lite → オーケストレーターが基準を直接検証。省略・スキップ禁止
 - audit 種別（required/lite）はフェーズ単位の監査方式。done-criteria 内の severity（blocker/quality）は基準単位の判定強度であり、別概念（`~/.claude/skills/_shared/references/criteria-template.md` 参照）
@@ -193,7 +191,7 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 # Knowledge Capture
 
-- /feature-dev, /debug-flow, /handover の完了時、ワークフロー中に得たプロジェクト固有の知見を auto memory に記録すること
+- autopilot と /handover の完了時、作業中に得たプロジェクト固有の知見を auto memory に記録すること
 - 対象: アーキテクチャパターン、暗黙の制約・落とし穴、ドメイン知識・ビジネスルール、設計判断の根拠
 - 除外: コード/git history から自明なもの、一般的なベストプラクティス
 - 既存メモリ（MEMORY.md）と重複しないこと
@@ -221,7 +219,7 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 # 設計の提示（承認ゲート）
 
-設計・実装計画を提示して着手の承認を求める場面に適用する。対象は brainstorming の設計提示、writing-plans の計画提示、ExitPlanMode の直前、feature-dev / debug-flow の設計・計画フェーズの承認ゲート。
+設計・実装計画を提示して着手の承認を求める場面に適用する。対象は brainstorming の設計提示、writing-plans の計画提示、ExitPlanMode の直前、autopilot の設計の承認。
 
 - **設計はチャット本文に書く。** 別の場所に置いて読みに行かせない
 - autopilot では、チャットに結論と判断の表を書いたうえで、全文は link で開いてよい
@@ -233,7 +231,7 @@ skill の新規作成・編集時に適用する。`writing-skills` 等のスキ
 
 # 設計書の書き方
 
-設計書の md（`docs/superpowers/specs/*-design.md` と、feature-dev / debug-flow / autopilot が書く設計書）に適用する。チャットに出す設計の提示は「設計の提示」に従い、用語の節と研鑽の節は md にだけ書く。
+設計書の md（`docs/superpowers/specs/*-design.md` と、autopilot が書く設計書）に適用する。チャットに出す設計の提示は「設計の提示」に従い、用語の節と研鑽の節は md にだけ書く。
 
 - **読み手は、この仕事を初めて見る人にする。** 担当者や会話の当事者にしか分からない言い方をしない
   - 略語・製品名・社内の呼び名（SP, ACL, Delta, PAT など）は、英語の略語も含めて用語の表に載せる

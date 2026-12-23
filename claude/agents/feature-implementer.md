@@ -1,6 +1,6 @@
 ---
 name: feature-implementer
-description: TDD で実装タスクを実行する。feature-dev の Phase 5 実装および Fix Dispatch での修正タスクで使用。Use proactively for implementation tasks in feature-dev pipeline.
+description: TDD で実装タスクを実行する。計画にそった実装と、レビュー指摘の修正で使用。Use proactively for implementation tasks.
 skills:
   - superpowers:test-driven-development
 memory: project

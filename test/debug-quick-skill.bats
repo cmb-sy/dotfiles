@@ -14,7 +14,7 @@ setup() {
 }
 
 @test "流れの要素がある" {
-  for k in '再現テスト' '仮説' '最大 3 回' '対になる処理' '独立' '/debug-flow'; do
+  for k in '再現テスト' '仮説' '最大 3 回' '対になる処理' '独立' '経路を問い直す'; do
     grep -qF "$k" "$SK"
   done
 }
@@ -37,11 +37,7 @@ setup() {
   [ "$(wc -l < "$SK")" -le 80 ]
 }
 
-@test "CLAUDE.md の経路の表で /debug-quick が /debug-flow より上" {
-  q=$(grep -n '^| `/debug-quick` |' "$CM" | cut -d: -f1)
-  f=$(grep -n '^| `/debug-flow` |' "$CM" | cut -d: -f1)
-  [ -n "$q" ]
-  [ -n "$f" ]
-  [ "$q" -lt "$f" ]
-  grep -qF '大きなバグ' "$CM"
+@test "CLAUDE.md の経路の表に /debug-quick があり、大きなバグの行き先もある" {
+  grep -q '^| `/debug-quick` |' "$CM"
+  grep '^| superpowers 標準フロー |' "$CM" | grep -qF '大きなバグ'
 }

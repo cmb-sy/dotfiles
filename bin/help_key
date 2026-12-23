@@ -1,6 +1,6 @@
 #!/bin/bash
 # Display all custom keybindings across tools
-# Usage: help_key [ghostty|herdr|cmux|claude|shell|voice|all]
+# Usage: help_key [ghostty|herdr|claude|shell|voice|all]
 
 BOLD='\033[1m'
 CYAN='\033[36m'
@@ -81,18 +81,6 @@ show_herdr() {
   kv "Cmd+Ctrl+L"         "Reorder issue board repositories"
 }
 
-show_cmux() {
-  section "cmux"
-
-  group "Launch"
-  kv "open -a cmux"       "cmux を起動するだけ (Spotlight/Dock と同じ)"
-  kv "cmux ."             "カレントを開く (未起動なら起動も兼ねる)"
-  kv "cmux <path>"        "指定ディレクトリを新規 workspace で開く"
-
-  group "Config"
-  kv "cmux reload-config" "Ghostty + cmux.json を再読込 (再起動不要)"
-}
-
 show_claude() {
   section "Claude Code"
 
@@ -168,21 +156,19 @@ show_voice() {
 case "${1:-all}" in
   ghostty)  show_ghostty ;;
   herdr)    show_herdr ;;
-  cmux)     show_cmux ;;
   claude)   show_claude ;;
   shell|sh) show_shell ;;
   voice)    show_voice ;;
   all)
     show_ghostty
     show_herdr
-    show_cmux
     show_claude
     show_shell
     show_voice
     echo ""
     ;;
   *)
-    echo "Usage: help_key [ghostty|herdr|cmux|claude|shell|voice|all]"
+    echo "Usage: help_key [ghostty|herdr|claude|shell|voice|all]"
     exit 1
     ;;
 esac

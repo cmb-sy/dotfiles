@@ -34,7 +34,6 @@ brew 'shellcheck'
 # -----------------------------------------------------------
 cask 'google-chrome'
 cask 'ghostty'
-cask 'cmux'
 cask 'cursor'
 # setup links .vscode/ settings into it and installs its extensions.
 cask 'visual-studio-code'

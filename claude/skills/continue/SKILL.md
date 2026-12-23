@@ -1,6 +1,6 @@
 ---
 name: continue
-description: 前セッションで handover が保存した project-state.json / handover.md を読み込み、未完了タスクを確認して承認後に作業を再開したいときに使う。中断した作業やパイプライン（feature-dev / debug-flow）の続きから再開する
+description: 前セッションで handover が保存した project-state.json / handover.md を読み込み、未完了タスクを確認して承認後に作業を再開したいときに使う。中断した作業の続きから再開する
 user-invocable: true
 ---
 
@@ -53,7 +53,7 @@ user-invocable: true
    - **既存 worktree のセッション**:
      1. `wt switch <branch>` を実行して worktree に切り替える
      2. 切り替え先の `.agents/handover/` から `project-state.json` を読み込む
-     3. 手順 0.5（Pipeline Detection）へ進む
+     3. 手順 1 へ進む
 
    - **orphan セッション**（worktree 削除済み）:
      1. `project-state.json` の `workspace.branch` からブランチ名を取得する
@@ -64,49 +64,10 @@ user-invocable: true
         - **承認** → `wt switch --create <branch>` で worktree を再作成する
      4. orphan セッションのデータ（`project-state.json`, `handover.md`）を新しい worktree の `.agents/handover/{branch}/{fingerprint}/` にコピーする
      5. 元の orphan セッションディレクトリを削除する
-     6. 手順 0.5（Pipeline Detection）へ進む
+     6. 手順 1 へ進む
 
    - **`wt` 未インストールの場合**:
      `wt` コマンドが利用できない場合は「`wt` が見つかりません。手動で `cd <worktree-path>` してから `/continue` を再実行してください」と報告して終了する
-
-0.5. **Pipeline Detection**（手順1の前に実行）
-
-   project-state.json の `pipeline` フィールドを確認する:
-   - `pipeline` が存在しない、または `"feature-dev"` / `"debug-flow"` 以外の値の場合:
-     → 手順1以降の従来フローを実行する
-   - `pipeline` が `"feature-dev"` または `"debug-flow"` の場合:
-
-   **Phase Summary の読み込みと表示:**
-
-   1. `version` が 5 であることを確認する（4 の場合はレガシーフローにフォールバック）
-   2. `phase_summaries` マッピングから完了済みフェーズを特定する
-   3. `current_phase` を判定する（`pipeline.yml` のフェーズ配列順で、`phase_summaries` に存在しない最初のフェーズ）
-   4. 現在フェーズの Phase Summary が存在する場合は Read する
-   5. Phase Summary 内の `concerns` / `directives` を `target_phase` で現在フェーズにフィルタする
-   6. `session` オブジェクトから `session_id` と `resume_hint` を取得する
-
-   **表示フォーマット:**
-
-   ```
-   前回セッション:
-     Session ID: {session.session_id}
-     Resume hint: {session.resume_hint}
-
-   Phase Progress:
-     design ✅
-     spec-review ✅
-     plan ✅
-     → Current: plan-review
-
-   Concerns for current phase:
-     - <concerns with target_phase matching current phase>
-
-   Pipeline: {pipeline} のセッションを検出しました。
-   {phase_id} から Resume Mode で起動します。
-   ```
-
-   → Skill tool で `/{pipeline}` を invoke する
-   → continue の処理はここで終了（ワークフローに委譲）
 
 1. 上記のパス解決で選択されたセッションの `project-state.json` を読み込む
    - 存在しない場合 → 「プロジェクト状態ファイルがありません。/handover で作成してください」と報告して終了

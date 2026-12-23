@@ -179,13 +179,13 @@ Universal エビデンスは `condition: always` であり、全プロジェク�
 - **required_capabilities**: [bash]
 - **collection**: `doc-audit.sh --full --json > artifacts/doc-audit/phase-{N}-script-output.json`
 
-### E-DOC-CHECK: doc-check 実行ログ
+### E-DOC-CHECK: doc-check.sh 実行ログ
 - **applies_to**: [doc-maintenance]
 - **condition**: always
 - **claimed**: `artifacts/doc-audit/phase-{N}-doc-check.log`
-- **verified**: doc-check の終了コードを確認（0 = 影響なし、またはユーザー承認済み）
+- **verified**: doc-check.sh の終了コードを確認（0 = 影響なし、またはユーザー承認済み）
 - **required_capabilities**: [bash]
-- **collection**: doc-check 実行の stdout/stderr をファイルにリダイレクト
+- **collection**: doc-check.sh 実行の stdout/stderr をファイルにリダイレクト
 
 ### E-DOC-EXPLORATION: 探索エージェント結果
 - **applies_to**: [doc-maintenance]

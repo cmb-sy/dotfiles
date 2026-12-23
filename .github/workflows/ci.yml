@@ -57,7 +57,7 @@ jobs:
       - name: Verify .config symlinks
         run: |
           set -e
-          for d in ghostty cmux; do
+          for d in ghostty; do
             if [[ ! -L "$HOME/.config/$d" ]]; then
               echo "FAIL: ~/.config/$d is not a symlink"
               exit 1

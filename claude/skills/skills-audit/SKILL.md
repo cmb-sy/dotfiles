@@ -267,7 +267,7 @@ never_used: <N>
 - recommendation: IMPROVE
 - action:
   1) description に trigger 語を追加
-  2) feature-dev の Integration 節に導線追加
+  2) autopilot の手順に導線追加
 ```
 
 ### 3) 削除候補

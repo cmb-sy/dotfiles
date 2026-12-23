@@ -11,7 +11,7 @@ user-invocable: true
 
 # Pptx Dev Orchestrator
 
-10 フェーズの品質ゲート付きワークフローで、トピックから配布可能な `.pptx` までを一気通貫で生成する。feature-dev と同じ Coordinator Discipline と Audit Gate を踏襲する。
+10 フェーズの品質ゲート付きワークフローで、トピックから配布可能な `.pptx` までを一気通貫で生成する。
 
 **開始時アナウンス:** 「Pptx Dev を開始します。Phase 1: Brief」
 

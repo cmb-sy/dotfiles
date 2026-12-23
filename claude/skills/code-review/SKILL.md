@@ -67,7 +67,7 @@ simplify は単一の agent 起動のため N-way 投票の対象外。`iteratio
 
 各エージェントに対して Agent tool を使用する。`subagent_type` にエージェント名（`code-review-quality`, `code-review-security`, `code-review-performance`, `code-review-test`, `code-review-ai-antipattern`, `code-review-impact`）を指定し、prompt に `changed_files` と `diff_content` を含め、findings を JSON で返すよう指示する。
 
-`code-review-impact` エージェントには、設計書の Impact Analysis セクション（存在する場合）も追加コンテキストとして渡す。設計書パスは feature-dev パイプラインから `artifacts.design_doc` で伝播される。設計書が見つからない場合は Impact Analysis コンテキストなしで起動する（Must-Verify 消化チェックはスキップされる）。
+`code-review-impact` エージェントには、設計書の Impact Analysis セクション（存在する場合）も追加コンテキストとして渡す。設計書は `docs/superpowers/specs/` から、変更に対応するものを探す。設計書が見つからない場合は Impact Analysis コンテキストなしで起動する（Must-Verify 消化チェックはスキップされる）。
 
 `iterations > 1` の場合、各エージェント（code-review-quality, code-review-security, code-review-performance, code-review-test, code-review-ai-antipattern, code-review-impact）について、同一の prompt で `iterations` 回起動する。各イテレーションは独立した Agent tool 呼び出しとし、全て `run_in_background: true` で並列起動する。
 

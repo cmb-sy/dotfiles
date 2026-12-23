@@ -10,8 +10,7 @@ load "helpers/common"
 @test "notify.sh passes its argument through to the notification" {
   make_tmpdir
   printf '#!/bin/bash\necho "osascript: $*" >> "%s/calls"\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/osascript"
-  printf '#!/bin/bash\necho "cmux: $*" >> "%s/calls"\n' "$TEST_TMPDIR" > "$TEST_TMPDIR/cmux"
-  chmod +x "$TEST_TMPDIR/osascript" "$TEST_TMPDIR/cmux"
+  chmod +x "$TEST_TMPDIR/osascript"
   PATH="$TEST_TMPDIR:$PATH" "$REPO_DIR/claude/hooks/notify.sh" "Task completed" >/dev/null 2>&1
   run cat "$TEST_TMPDIR/calls"
   printf '%s' "$output" | grep -qF 'Task completed'

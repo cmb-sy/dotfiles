@@ -164,7 +164,7 @@ for name in CLAUDE.md agents hooks settings.json skills statusline.sh; do
 done
 
 #----------------------------------------------------------
-# Terminals (ghostty / cmux): symlink each into ~/.config/<name>
+# Terminals (ghostty): symlink each into ~/.config/<name>
 #----------------------------------------------------------
 for name in ${DOTFILES_DIR}/terminal/*; do
   name="$(basename "${name}")"

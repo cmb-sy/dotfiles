@@ -2,7 +2,7 @@
 name: impact-analyzer
 description: >-
   変更対象コードから逆方向に依存関係を追跡し、影響範囲・暗黙の制約・副作用リスクを
-  網羅的に抽出して返す。feature-dev Phase 1 の並列探索で使用。
+  網羅的に抽出して返す。着手前の並列探索で使用。
 memory: project
 effort: max
 ---

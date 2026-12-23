@@ -3,7 +3,7 @@ name: doc-audit
 description: >-
   プロジェクト全体または特定コミット範囲のドキュメントを棚卸ししたいときに使う監査スキル。
   4 Layer 構造で md の陳腐化・欠落・矛盾・depends-on 不整合・未文書化知識を検出し、ユーザー承認後に修正する。
-  特定コード変更の影響追従のみが目的なら doc-check を使う。フラグ（--deps / --hygiene / --coverage / --knowledge / --meta / --range / --full / --swarm）の詳細は本文のインターフェースを参照。
+  コードの変更に影響を受ける md だけを見つけて直すときは --affected を付ける。フラグ（--affected / --deps / --hygiene / --coverage / --knowledge / --meta / --range / --full / --swarm）の詳細は本文のインターフェースを参照。
 user-invocable: true
 ---
 
@@ -16,6 +16,7 @@ user-invocable: true
 | 引数 | 動作 |
 |------|------|
 | (なし) | Scope B（全体棚卸し）で全 Layer 実行 |
+| `--affected [<commit>..<commit>]` | コードの変更に影響を受ける md だけを検出して直す（下の「変更の影響だけを直す」）。範囲を省くと未 commit の変更が対象 |
 | `--deps` | depends-on 検証のみ（Layer 1 + deps-analyzer） |
 | `--hygiene` | 衛生チェックのみ（Layer 1 + coherence-analyzer） |
 | `--coverage` | ドキュメント欠落検出のみ（Layer 0 + Layer 1 + coverage-analyzer） |
@@ -104,23 +105,39 @@ Layer 1 の JSON 結果 + Layer 0 の探索結果をエージェントにフィ�
 
 - **修正する** → fix_type に応じた修正を実行:
   - `deps_fix`: depends-on を Edit で修正
-  - `content_update`: `/doc-check` に委譲
+  - `content_update`: 「変更の影響だけを直す」の手順で更新
   - `new_doc`: feature-implementer エージェントでドキュメント新規作成
   - `delete`: ユーザー確認後にファイル削除
   - `merge`: ユーザー確認後にドキュメント統合
 - **スキップ** → この finding は対応不要
 - **後で対応** → 記録だけ残す
 
-### doc-check 連携
+### 監査
 
-depends-on 修正後、`/doc-check` を実行して内容更新を行う（feature-dev パイプライン内では自動実行、
-`/doc-audit` 単体実行時は推奨のみで自動実行しない）。出力は
-`artifacts/doc-audit/phase-6-doc-check.log` に残す（D6-06 がこのログを読む）:
+修正を終えたら、phase-auditor エージェントに `done-criteria/phase-6-doc-audit.md` で判定させる。blocker が残れば直して、最大 2 回やり直す。`--affected` と、1 種類だけ調べるモードでは行わない。
+
+### 変更の影響だけを直す
+
+`scripts/doc-check.sh` が、depends-on と Markdown リンクから、変更に影響を受ける md を出す。独自にファイル走査しない。
+
+````bash
+# 未 commit の変更
+bash "$(dirname "$SKILL_PATH")/scripts/doc-check.sh"
+# commit 範囲
+bash "$(dirname "$SKILL_PATH")/scripts/doc-check.sh" --range HEAD~3..HEAD
+# ファイルを直接指定
+bash "$(dirname "$SKILL_PATH")/scripts/doc-check.sh" --files src/api.ts src/handler.ts
+````
+
+終了コードは 0 が影響なし、1 が影響あり、2 がエラー。影響ありの md ごとに「更新する / スキップ / 後で対応」を AskUserQuestion で聞き、更新するものは md と変更コードを読んで差分を見せ、承認後に書く。
+
+`--affected` ではこの節だけを行う。監査では depends-on の修正後に行い、出力を
+`artifacts/doc-audit/phase-6-doc-check.log` に残す（D6-05 がこのログを読む）:
 
 ```
 depends-on 修正完了
     ↓
-/doc-check 実行（修正済み depends-on で影響検出）
+doc-check.sh 実行（修正済み depends-on で影響検出）
     ↓
 影響ドキュメントの内容更新
     ↓
@@ -128,12 +145,6 @@ depends-on 修正完了
     ↓
 doc-audit.sh --check-undeclared（新規ドキュメントの整合性確認）
 ```
-
-one-shot 実行時は doc-check 連携は推奨のみ（自動実行しない）。
-
-## feature-dev 統合
-
-`/feature-dev --doc` で doc-audit フェーズとして実行される。詳細は feature-dev SKILL.md を参照。
 
 ## 制約
 

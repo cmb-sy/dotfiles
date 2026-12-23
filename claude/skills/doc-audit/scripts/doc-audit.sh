@@ -10,7 +10,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${SCRIPT_DIR}/../../doc-check/scripts/lib/doc-utils.sh"
+source "${SCRIPT_DIR}/lib/doc-utils.sh"
 
 # --- JSON helpers ---
 # JSON escape without jq dependency

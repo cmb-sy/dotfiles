@@ -39,7 +39,11 @@ RANGE_ARG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --range) MODE="range"; RANGE_ARG="$2"; shift 2 ;;
+    --range)
+      [[ $# -ge 2 ]] || { echo "[doc-check] --range にはコミット範囲が要る" >&2; exit 2; }
+      git diff --name-only "$2" -- >/dev/null 2>&1 \
+        || { echo "[doc-check] コミット範囲が読めない: $2" >&2; exit 2; }
+      MODE="range"; RANGE_ARG="$2"; shift 2 ;;
     --files) MODE="files"; shift; FILES_ARGS=("$@"); break ;;
     --source-only) exit 0 ;;
     *) echo "[doc-check] Unknown option: $1" >&2; exit 2 ;;

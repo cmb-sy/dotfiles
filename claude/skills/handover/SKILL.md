@@ -117,15 +117,7 @@ user-invocable: true
       "relates_to_phase": "execute"
     }
   ],
-  "session_hash": "",
-  "phase_summaries": {
-    "design": "phase-summaries/design.yml",
-    "spec-review": "phase-summaries/spec-review.yml"
-  },
-  "session": {
-    "session_id": "<CLAUDE_SESSION_ID>",
-    "resume_hint": "<次フェーズの概要と注意点>"
-  }
+  "session_hash": ""
 }
 ```
 
@@ -141,51 +133,8 @@ user-invocable: true
    - known_issues: 解決済みなら削除、新規は追加
    - phase_observations: 同一 phase のエントリは上書き、新規 phase は追加。各 phase の observations は最大5件（severity: warning > quality の順で保持）
    - session_notes: 追記（content 先頭50文字一致で重複排除）。セッションあたり最大10件
-   - `phase_summaries`: 新しいエントリを追記（既存キーは上書きしない）
-   - `session`: 新しい値で上書き
 
 5. `{保存先}/project-state.json` に書き出す
-
-## Phase Summary 生成（pipeline ワークフロー時）
-
-`project-state.json` の `pipeline` フィールドが存在する場合（feature-dev / debug-flow）:
-
-1. `.agents/handover/{branch}/{fingerprint}/phase-summaries/` ディレクトリを作成
-2. 完了済みフェーズの Phase Summary を生成（未生成分のみ）
-3. Phase Summary フォーマット:
-
-```yaml
-phase: N
-phase_name: <name>
-status: completed | failed
-timestamp: <ISO8601>
-attempt: N
-audit_verdict: PASS | FAIL
-
-artifacts:
-  <name>:
-    type: file | git_range | inline
-    value: <参照先>
-
-decisions: []
-concerns:
-  - target_phase: <phase_id>
-    content: <内容>
-directives:
-  - target_phase: <phase_id>
-    content: <内容>
-
-evidence:
-  - type: <種別>
-    content: <内容> | local_path: <パス>
-
-regate_history: []
-```
-
-4. `project-state.json` に `phase_summaries` マッピングを追加
-5. `session` フィールドを生成:
-   - `session_id`: `${CLAUDE_SESSION_ID}`
-   - `resume_hint`: current_phase の概要と前フェーズからの concerns/directives
 
 6. `{保存先}/handover.md` を以下のフォーマットで自動生成する:
 
@@ -221,14 +170,6 @@ regate_history: []
 
 ## Session Notes
 - [category] content（<phase_id>）
-
-## Phase Progress（pipeline ワークフロー時のみ）
-- [design] ✅ (spec: <path>)
-- [spec-review] ✅ (findings: 0 blocker)
-- [plan] ✅ (plan: <path>)
-- [execute] ✅
-  - Concerns: <concerns for later phases>
-→ Current Phase: <phase_id>
 
 ## Known Issues
 - [severity] 問題の説明（なければ「なし」）

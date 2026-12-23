@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # test/skill-refs.bats — every relative reference in a SKILL.md must exist.
-# Guards against the feature-dev case: 11 references that never existed.
+# A missing one sends the reader to a file that is not there.
 
 load "helpers/common"
 
