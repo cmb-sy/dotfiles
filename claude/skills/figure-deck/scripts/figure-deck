@@ -1,0 +1,46 @@
+#!/bin/bash
+# Turn a deck script into pptx, PDF and one PNG per page, beside the script.
+#
+#   figure-deck <deck.py> [--no-pdf]
+#   figure-deck --icons [word]
+#
+# Each run writes its PNGs to a new folder; nothing is deleted.
+# Exit: 0 ok, 1 a step failed, 2 usage, 3 the check found something broken
+# (the files are still written, to look at).
+
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd -P)"
+usage() { echo "使い方: figure-deck <deck.py> [--no-pdf] | --icons [語]" >&2; exit 2; }
+py() {
+  PYTHONPATH="$here" PYTHONDONTWRITEBYTECODE=1 uv run --quiet --no-project \
+    --with python-pptx==1.0.2 --with pillow --with resvg-py==0.5.0 python "$@"
+}
+
+[ $# -ge 1 ] && [ $# -le 2 ] || usage
+if [ "$1" = "--icons" ]; then
+  py -c 'import sys, icons; print("\n".join(n for n in icons.names() if sys.argv[1].lower() in n))' "${2:-}"
+  exit
+fi
+src="$1"
+case "$src" in *.py) ;; *) usage ;; esac
+case "${2:-}" in ''|--no-pdf) ;; *) usage ;; esac
+[ -f "$src" ] || { echo "figure-deck: ファイルが無い: $src" >&2; exit 1; }
+
+dir="$(cd "$(dirname "$src")" && pwd -P)"
+stem="$(basename "$src" .py)"
+status=0
+py "$here/run.py" "$dir/$stem.py" "$dir/$stem.pptx" || status=$?
+case "$status" in 0|3) ;; *) exit 1 ;; esac
+[ "${2:-}" != "--no-pdf" ] || exit "$status"
+
+if ! "$here/to-pdf" "$dir/$stem.pptx" "$dir/$stem.pdf"; then
+  [ ! -f "$dir/$stem.pdf" ] || echo "figure-deck: 残っている PDF は前回のもの: $dir/$stem.pdf" >&2
+  exit 1
+fi
+pages="$dir/$stem-pages-$(date +%Y%m%d-%H%M%S)"
+mkdir "$pages"
+pdftoppm -r 100 -png "$dir/$stem.pdf" "$pages/p"
+echo "PDF: $dir/$stem.pdf"
+echo "画像: $pages/"
+exit "$status"
