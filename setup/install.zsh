@@ -185,7 +185,8 @@ if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure
   agents+=(local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server local.disk-guard)
 fi
 # Asked on its own: it sends data off this machine, work repositories included.
-if ! util::is_ci && util::confirm "Install user LaunchAgents (session-digest)? It pushes every session's repository name and last conclusion to the Obsidian vault on GitHub, hourly."; then
+# FORCE=1 answers yes to everything, so it must not reach this prompt.
+if ! util::is_ci && [[ "${FORCE:-}" != 1 ]] && util::confirm "Install user LaunchAgents (session-digest)? It pushes every session's repository name and last conclusion to the Obsidian vault on GitHub, hourly."; then
   agents+=(local.session-digest)
 fi
 if (( ${#agents} )); then
