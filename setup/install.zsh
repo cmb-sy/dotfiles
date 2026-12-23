@@ -180,9 +180,17 @@ fi
 # repo can live at any path. Skipped in CI: the runner has no Handy/Ghostty,
 # so the agents would only respawn and fail on a timer.
 #----------------------------------------------------------
+agents=()
 if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure-input-watch, discord-relay-flush, discord-relay-poll, herdr-close-stale, md-view-server, disk-guard)?"; then
+  agents+=(local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server local.disk-guard)
+fi
+# Asked on its own: it sends data off this machine, work repositories included.
+if ! util::is_ci && util::confirm "Install user LaunchAgents (session-digest)? It pushes every session's repository name and last conclusion to the Obsidian vault on GitHub, hourly."; then
+  agents+=(local.session-digest)
+fi
+if (( ${#agents} )); then
   mkdir -p "$HOME/Library/LaunchAgents"
-  for name in local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server local.disk-guard; do
+  for name in $agents; do
     src="${REPO_DIR}/macos/${name}.plist"
     dest="$HOME/Library/LaunchAgents/${name}.plist"
     if [[ ! -f "${src}" ]]; then

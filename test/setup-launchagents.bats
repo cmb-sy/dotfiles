@@ -43,9 +43,15 @@ agent_plists() {
   [ "$missing" -eq 0 ]
 }
 
+@test "session-digest is asked for on its own, saying what it pushes" {
+  prompt=$(grep -F 'util::confirm "Install user LaunchAgents' "$REPO_DIR/setup/install.zsh")
+  [ "$(printf '%s\n' "$prompt" | grep -F 'session-digest' | grep -c 'disk-guard')" -eq 0 ]
+  printf '%s\n' "$prompt" | grep -F 'session-digest' | grep -qF 'on GitHub'
+}
+
 @test "install.zsh substitutes and bootstraps on live code, not in a comment" {
   code=$(grep -v '^[[:space:]]*#' "$REPO_DIR/setup/install.zsh")
-  printf '%s' "$code" | grep -qF 'sed "s|__DOTFILES__|'
+  printf '%s' "$code" | grep -qF 'sed -e "s|__DOTFILES__|'
   printf '%s' "$code" | grep -qF 'launchctl bootstrap "gui/$(id -u)"'
 }
 
