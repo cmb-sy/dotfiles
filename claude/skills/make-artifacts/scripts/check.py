@@ -75,17 +75,17 @@ def unreadable(items, i, t, dark_page):
 def check_line(items, i, line):
     out = []
     if not inside(line.rect, (0, 0, W, H)):
-        out.append(("NG", f"矢印がページの外に出る: {line.points}"))
+        out.append(("NG", f"{line.name}がページの外に出る: {line.points}"))
     for j, s in enumerate(items):
         if s.kind not in ("shape", "image"):
             continue
         ends = [line.points[0], line.points[-1]]
         if j > i and any(within(p, s.rect) for p in ends):
-            out.append(("NG", f"矢印の端が図形に隠れる: {s.name}"))
+            out.append(("NG", f"{line.name}の端が図形に隠れる: {s.name}"))
         elif s.kind == "image" and (through(line, s.rect) or any(within(p, s.rect) for p in ends)):
-            out.append(("NG", f"矢印がアイコンを貫く: {s.name}"))
+            out.append(("NG", f"{line.name}がアイコンを貫く: {s.name}"))
         elif j < i and through(line, s.rect):
-            out.append(("注意", f"矢印が箱を素通りする: {s.name}"))
+            out.append(("注意", f"{line.name}が箱を素通りする: {s.name}"))
     return out
 
 
@@ -123,7 +123,8 @@ def check_page(page, total):
             out += check_line(items, i, t)
             for s in items[i + 1:]:
                 if s.kind == "line" and crosses(t, s):
-                    out.append(("注意", f"矢印どうしが交わる: {t.points} / {s.points}"))
+                    pair = "矢印どうし" if t.name == s.name else f"{t.name}と{s.name}"
+                    out.append(("注意", f"{pair}が交わる: {t.points} / {s.points}"))
         if t.kind != "text":
             continue
         if t.overflow:

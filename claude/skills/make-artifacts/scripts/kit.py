@@ -23,11 +23,13 @@ MAIN, DEEP, WHITE, TEXT, MUTE = "main", "deep", "white", "text", "mute"
 COLORS = (MAIN, DEEP, WHITE, TEXT, MUTE, "red", "faint")
 
 STYLES = ("card", "soft", "solid", "deep", "plain", "mute", "warn", "stop", "later", "none")
+BORDERED = ("plain", "stop", "later", "none")       # with a border of one point in deck.css
 ALIGN = ("left", "center", "right")
 ANCHOR = ("top", "middle")
 BAR_KINDS = ("", "on", "bad")
 
 BAR, ROW = 12, 30         # thickness of a chart bar, and the height of its row
+BAR_ROOM = 20             # the longest bar gets at least this
 # Sizes from roomy to tight. The tight one is for text that does not fit the roomy one.
 CARD_LOOKS = ((14, 13, 12), (13, 12, 9))        # title, body, padding
 ASK_LOOKS = ((16, 13, 16), (14, 12, 12))        # what, why, room above and below added up
@@ -151,7 +153,8 @@ class Page:
         self.items.append(Item("shape", (x, y, w, h), name or "箱", filled=True, dark=style in ("solid", "deep")))
         if paras:
             self.items.append(rec)
-        look = f"; padding:{px(pad) if anchor == 'top' else 0} {px(pad)}"
+        inset = max(0, pad - 1) if style in BORDERED else pad       # the border takes its room out of the padding
+        look = f"; padding:{px(inset) if anchor == 'top' else 0} {px(inset)}"
         cls = f"b {style}" + (" mid" if anchor == "middle" else "") + (" cen" if align == "center" else "")
         inner = "".join(f'<{t} style="font-size:{px(s)}">{self._inline(v)}</{t}>'
                         for t, v, s in (("h3", title, size), ("p", body, body_size)) if v)
@@ -258,9 +261,12 @@ class Page:
             cx = x
             for ci, cell in enumerate(row):
                 rect, name = (cx, y, widths[ci], heights[ri]), f"表 {ri + 1} 行 {ci + 1} 列"
-                self.items.append(Item("shape", rect, name, filled=True))
+                # A cell without a tint shows what is behind the table.
+                tinted = ci in hl or ci in bad
+                self.items.append(Item("shape", rect, name, filled=tinted, dark=False if tinted else None))
                 align = "right" if ci in num else "left"
                 self.items.append(self._ink([(cell, size, bold(ri, ci))], *rect, align, "middle", pad, name))
+                self.items[-1].dark = False
                 names = (("hl", ci in hl), ("bad", ci in bad and ci not in hl), ("right", ci in num),
                          ("first", ri > 0 and bold_first and ci == 0))
                 cells.append((ri, ci, cell, " ".join(n for n, on in names if on), bold(ri, ci)))
@@ -268,7 +274,7 @@ class Page:
             y += heights[ri]
         top = y - sum(heights)
         self.html.append(self._table_html(x, top, widths, size, cells))
-        self._rule(x, top - 1, sum(widths), 1.5, "top")
+        self._rule(x, top - 1, sum(widths), 1.5, "top", "表の上の線")
         return y
 
     def _table_html(self, x, y, widths, size, cells):
@@ -283,9 +289,20 @@ class Page:
         return (f'<table style="left:{px(x)}; top:{px(y)}; width:{px(sum(widths))}; '
                 f'font-size:{px(size)}">\n{body}\n</table>')
 
-    def _rule(self, x, y, w, h=1, kind=""):
-        """A thin line that only decorates, so the check does not see it."""
+    def _rule(self, x, y, w, h=1, kind="", name=""):
+        """A thin straight line. With a name the check sees it, and reports text it runs through."""
         self.html.append(f'<div class="{f"rule {kind}".strip()}" style="{self._at(x, y, w, h)}"></div>')
+        if name:
+            cx, cy = x + w / 2, y + h / 2
+            self._record_line([(x, cy), (x + w, cy)] if w > h else [(cx, y), (cx, y + h)], name)
+
+    def _entries(self, items, sizes, form):
+        """Stop on an empty list, or on an entry that is not a tuple of one of the sizes."""
+        if not items:
+            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        for it in items:
+            if not isinstance(it, (tuple, list)) or len(it) not in sizes:
+                raise ValueError(f"p.{self.no}: 項目は {form} の形で渡す: {it!r}")
 
     def cards(self, x, y, w, h, items, gap=12, style="card", anchor="top"):
         """Equal boxes side by side. items: (title, body) or (title, body, style). h=0 fits the text."""
@@ -335,9 +352,11 @@ class Page:
 
         items: (name, value, label) or (name, value, label, "on" / "bad").
         """
-        if not items:
-            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        self._entries(items, (3, 4), '(名前, 値, 表示) か (名前, 値, 表示, "on" か "bad")')
         rows = [(*it, "")[:4] for it in items]
+        for value in (*(row[1] for row in rows), *([] if top is None else [top])):
+            if not isinstance(value, (int, float)):
+                raise ValueError(f"p.{self.no}: 棒の値と top は数にする。単位は表示に書く: {value!r}")
         top = max(value for _, value, _, _ in rows) if top is None else top
         for name, value, _, kind in rows:
             if not value >= 0:
@@ -348,12 +367,15 @@ class Page:
                 raise ValueError(f"p.{self.no}: 棒の種類は on か bad にする: {kind}")
         if not name_w:
             name_w = 16 + max(lw for name, *_ in rows for lw, *_ in self._lines(name, 13, W, True))
-        label_w = 90
-        room = w - name_w - label_w
-        if room <= 0:
+        sizes = [16 if kind else 14 for *_, kind in rows]
+        label_w = 4 + max(lw for (_, _, label, _), size in zip(rows, sizes)
+                          for lw, *_ in self._lines(label, size, W, True))
+        after = w - name_w - 8          # what the bar and its label share
+        if after <= BAR_ROOM:
             raise ValueError(f"p.{self.no}: 棒を描く幅が無い。w を広げる: {w}")
-        self._rule(x + name_w, y, 1, ROW * len(rows))
-        for i, (name, value, label, kind) in enumerate(rows):
+        room = max(BAR_ROOM, after - label_w)
+        self._rule(x + name_w, y, 1, ROW * len(rows), name="棒の軸")
+        for i, ((name, value, label, kind), size) in enumerate(zip(rows, sizes)):
             cy, on = y + ROW * (i + 0.5), kind == "on"
             self.text(x, cy - 9, name_w - 12, 18, name, 13, on, DEEP if on else TEXT)
             length = max(2, room * value / top) if value else 0
@@ -361,19 +383,18 @@ class Page:
                 rect = (x + name_w, cy - BAR / 2, length, BAR)
                 self.items.append(Item("shape", rect, f"棒 {name}", filled=True))
                 self.html.append(f'<div class="{f"track {kind}".strip()}" style="{self._at(*rect)}"></div>')
-            self.text(x + name_w + length + 8, cy - 11, label_w, 22, label, 16 if kind else 14, True,
+            self.text(x + name_w + length + 8, cy - 11, after - length, 22, label, size, True,
                       "red" if kind == "bad" else DEEP)
         return y + ROW * len(rows)
 
     def stats(self, x, y, w, items, gap=24):
         """Figures worth remembering, side by side. items: (figure, what it is). Returns the bottom."""
-        if not items:
-            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        self._entries(items, (2,), "(数字, 説明)")
         cw = (w - gap * (len(items) - 1)) / len(items)
         h = max(self.height(what, 13, cw) for _, what in items)
         for i, (figure, what) in enumerate(items):
             cx = x + i * (cw + gap)
-            self._rule(cx, y, cw, 1.5, "top")
+            self._rule(cx, y, cw, 1.5, "top", "数字の上の線")
             self.text(cx, y + 8, cw, 46, figure, 34, True, MAIN)
             self.text(cx, y + 56, cw, h, what, 13)
         return y + 56 + h
@@ -386,8 +407,7 @@ class Page:
 
     def asks(self, y, items, choices="承認 ／ 修正 ／ 保留", x=L, w=R - L, gap=8, h=0):
         """Numbered decisions with a blank for the answer. items: (what, why). h: least height."""
-        share = (BOTTOM - 10 - y) / max(1, len(items)) - gap
-        least = h or max(0, min(84, share))
+        least = h
         cw = 150 if choices else 0
         tw = w - 72 - (cw + 24 if choices else 0)
         for size, why_size, air in ASK_LOOKS:
@@ -472,11 +492,11 @@ class Deck:
 
     @staticmethod
     def _cover_size(page, title, w):
-        """The largest size with the title on one line, or on two with more than a scrap on the second."""
+        """The largest size with the title on two lines at most, and no scrap left over by the wrapping."""
         for size in COVER_TITLES:
             lines = page._lines(title, size, w, True)
-            short = len(lines) == 1 or (len(lines) == 2 and lines[1][1] > 3)
-            if short and max(lw for lw, *_ in lines) <= w:
+            scrap = any(wrapped_last and n <= 3 for _, n, wrapped_last in lines)
+            if len(lines) <= 2 and not scrap and max(lw for lw, *_ in lines) <= w:
                 break
         return size
 
@@ -545,8 +565,7 @@ class Deck:
         if note:
             h = p.height("※ " + note, 12, 740)
             y = 522 - h
-            p._rule(L, y - 6, 740)
-            p._record_line([(L, y - 6), (800, y - 6)], "注釈の線")
+            p._rule(L, y - 6, 740, name="注釈の線")
             p.text(L, y, 740, h, "※ " + note, 12, False, MUTE)
         self._footer(p)
         return p

@@ -205,10 +205,13 @@ ng() {
   [ "$status" -eq 0 ]
   for body in 'p.bars(60, 120, 840, [("負", -1, "-1%")])' 'p.bars(60, 120, 840, [])' 'p.stats(60, 120, 840, [])' \
     'p.bars(60, 120, 840, [("a", 1, "1", "blue")])' 'p.bars(60, 120, 840, [("a", 2, "2")], top=1)' \
-    'p.bars(60, 120, 100, [("a", 1, "1")])'; do
+    'p.bars(60, 120, 40, [("a", 1, "1")])' 'p.bars(60, 120, 840, [("a", 1)])' \
+    'p.bars(60, 120, 840, [("a", "20.1%", "20.1%")])' 'p.bars(60, 120, 840, [("a", 1, "1")], top="100")' \
+    'p.stats(60, 120, 840, [("35 件",)])' 'p.stats(60, 120, 840, ["35"])'; do
     deck "$body"
+    echo "$body: $output"
     [ "$status" -eq 1 ]
-    echo "$output" | grep -q '^make-artifacts: '
+    echo "$output" | grep -q '^make-artifacts: p.1: [^ -~]'
   done
 }
 
@@ -279,6 +282,58 @@ cover() {
   echo "$output" | grep -qF '背景に埋もれる'
 }
 
+@test "塗りの無い表のセルは、後ろの矢印と濃い箱を隠さない" {
+  ng 'p.arrow((40, 157), (890, 157)); p.table(60, 120, [300, 300], ["見出し", "見出し"], [["項目の名前", "あ"], ["b", "c"]])' \
+    '矢印が文字を横切る'
+  ng 'p.box(60, 220, 840, 120, style="solid"); p.table(60, 230, [300, 300], ["a", "b"], [["c", "d"]])' '背景に埋もれる'
+  for style in card soft; do
+    deck "p.box(60, 220, 840, 200, style='$style'); p.table(70, 230, [300, 300], ['a', 'b'], [['c', 'd']], hl=[1])"
+    echo "$output"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "大きな数字・棒グラフ・表の線が、文字を横切るのを見つける" {
+  ng 'p.heading(60, 100, "見出しの文"); p.stats(60, 111, 840, [("12", "数")])' '線が文字を横切る'
+  ng 'p.text(60, 120, 300, 20, "棒の軸に切られる文"); p.bars(60, 100, 840, [("名前", 1, "1"), ("名", 1, "1")], name_w=80)' \
+    '軸が文字を横切る'
+  ng 'p.text(60, 120, 300, 20, "表の上の線に切られる文"); p.table(60, 129, [300], ["見出し"], [["a"]])' '線が文字を横切る'
+}
+
+@test "枠線のある箱は、枠の分だけ余白を減らし、文字の幅を隣とそろえる" {
+  deck 'p.cards(60, 100, 762.4, 0, [("題", "一二三四五六七八九十甲乙", s) for s in ("card", "none", "later", "plain")])'
+  [ "$status" -eq 0 ]
+  html="$(cat "$TEST_TMPDIR"/t-*/project/slides/a.html)"
+  echo "$html"
+  echo "$html" | grep -E 'class="b card"' | grep -qF 'padding:24px 24px'
+  for style in none later plain; do
+    echo "$html" | grep -E "class=\"b $style\"" | grep -qF 'padding:22px 22px'
+  done
+}
+
+@test "判断のお願いは文字に合う高さになり、h= を渡すと広がる" {
+  deck 'y = p.asks(120, [("題", "理由")] * 3); p.text(60, y + 10, 300, 18, f"下端 {y:.0f}")'
+  [ "$status" -eq 0 ]
+  cat "$TEST_TMPDIR"/t-*/project/slides/a.html | grep -qF '下端 301'
+  deck 'y = p.asks(120, [("題", "理由")] * 3, h=84); p.text(60, y + 10, 300, 18, f"下端 {y:.0f}")'
+  cat "$TEST_TMPDIR"/t-*/project/slides/a.html | grep -qF '下端 388'
+}
+
+@test "棒グラフは w の中に収まり、表示が入らなければ NG になる" {
+  deck 'p.bars(60, 120, 400, [("a", 2, "2 件"), ("b", 1, "とても長い表示の文", "on")])'
+  [ "$status" -eq 0 ]
+  # Every part from y = 120 down to the page number ends by x = 60 + 400 points, in pixels.
+  perl -ne 'if (/left:([\d.]+)px; top:([\d.]+)px; width:([\d.]+)px/ && $2 >= 240 && $2 < 900) { $n++; die "はみ出す: $_" if $1 + $3 > 920.5 }
+    END { $? ||= !$n }' "$TEST_TMPDIR"/t-*/project/slides/a.html
+  ng 'p.bars(60, 120, 200, [("a", 1, "とても長い表示の文をここに書いてみる")])' '枠からはみ出す'
+}
+
+@test "表紙の題は、自分で入れた改行の後ろが短くても小さくしない" {
+  cover '貸出の\n改修' '["一つめ"]'
+  [ "$status" -eq 0 ]
+  grep -F '<h1' "$TEST_TMPDIR"/t-*/project/slides/cover.html | grep -qF 'font-size:104px'
+}
+
 @test "使い方の誤りは 2 で終わる" {
   run "$CMD"
   [ "$status" -eq 2 ]
@@ -311,6 +366,7 @@ cover() {
   [ "$(grep -cF '次の 3 つを聞く' "$SK/SKILL.md")" -eq 0 ]
   grep -qF 'references/update.md' "$SK/SKILL.md"
   for word in edit_version of_type createdAt '`keep`'; do grep -qF "$word" "$SK/references/update.md"; done
+  [ "$(grep -cF '取り込めないとき' "$SK/references/update.md")" -eq 0 ]
 }
 
 @test "CLAUDE.md の承認と経路の問いは、make-artifacts を例外にしている" {

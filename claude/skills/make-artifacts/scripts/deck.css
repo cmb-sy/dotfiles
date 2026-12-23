@@ -48,6 +48,7 @@ section.highlight .b.card { background: #ffffff; }
 .track.bad { background: #b3304a; }
 
 table { color: #33413a; line-height: 1.35; }
+th, td { box-sizing: border-box; }
 th { color: #063b26; font-weight: 700; text-align: left; padding: 12px 16px; }
 td { text-align: left; padding: 12px 16px; }
 td.first { color: #063b26; }
