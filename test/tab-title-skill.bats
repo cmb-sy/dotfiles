@@ -25,6 +25,12 @@ setup() {
   grep -qF 'herdr-tab-title' "$SK"
 }
 
-@test "CLAUDE.md から tab-title skill を呼ぶ" {
-  grep -qF 'tab-title skill' "$CM"
+@test "CLAUDE.md は頼まれたときだけ tab-title skill を呼ばせる" {
+  grep -F 'tab-title skill' "$CM" | grep -qF '頼まれたときだけ'
+  [ "$(grep -cE '経路の答えを受けた.*(tab-title|タブ名)' "$CM")" -eq 0 ]
+}
+
+@test "description は頼まれたときだけと書き、経路の答えでは起動しない" {
+  grep -qF '頼まれたときだけ' "$SK"
+  [ "$(grep -cF '経路の答え' "$SK")" -eq 0 ]
 }
