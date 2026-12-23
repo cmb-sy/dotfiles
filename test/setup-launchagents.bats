@@ -52,20 +52,26 @@ agent_plists() {
 # Run the live block with stubs and print the agents it would install.
 chosen_agents() {
   block=$(sed -n '/^agents=()/,/^if (( /p' "$REPO_DIR/setup/install.zsh" | sed '$d')
-  printf '%s\n' "$2" | env -u CI -u GITHUB_ACTIONS FORCE="$1" zsh -c \
+  printf '%s\n' "$2" | env -u CI -u GITHUB_ACTIONS HOME="$TEST_TMPDIR" FORCE="$1" zsh -c \
     'source "$1/setup/util.zsh"; util::is_ci() { return 1; }; eval "$2"; print -l "agent: "$^agents' \
     _ "$REPO_DIR" "$block"
 }
 
 @test "FORCE=1 installs the local agents but never session-digest" {
+  make_tmpdir
   out=$(chosen_agents 1 "")
+  [ ! -e "$TEST_TMPDIR/.config/session-digest" ]
+  rm -rf "$TEST_TMPDIR"
   printf '%s\n' "$out" | grep -qx 'agent: local.disk-guard'
   [ "$(printf '%s\n' "$out" | grep -c 'agent: local.session-digest')" -eq 0 ]
 }
 
 @test "session-digest is installed only on an explicit yes" {
+  make_tmpdir
   chosen_agents 0 "$(printf 'n\ny')" | grep -qx 'agent: local.session-digest'
   [ "$(chosen_agents 0 "$(printf 'y\nn')" | grep -c 'agent: local.session-digest')" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.config/session-digest/allowlist")" = 'cmb-sy/dotfiles' ]
+  rm -rf "$TEST_TMPDIR"
 }
 
 @test "install.zsh substitutes and bootstraps on live code, not in a comment" {

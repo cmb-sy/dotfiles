@@ -184,10 +184,17 @@ agents=()
 if ! util::is_ci && util::confirm "Install user LaunchAgents (handy-warm, secure-input-watch, discord-relay-flush, discord-relay-poll, herdr-close-stale, md-view-server, disk-guard)?"; then
   agents+=(local.handy-warm local.secure-input-watch local.discord-relay-flush local.discord-relay-poll local.herdr-close-stale local.md-view-server local.disk-guard)
 fi
-# Asked on its own: it sends data off this machine, work repositories included.
+# Asked on its own: it sends data off this machine.
 # FORCE=1 answers yes to everything, so it must not reach this prompt.
-if ! util::is_ci && [[ "${FORCE:-}" != 1 ]] && util::confirm "Install user LaunchAgents (session-digest)? It pushes every session's repository name and last conclusion to the Obsidian vault on GitHub, hourly."; then
+if ! util::is_ci && [[ "${FORCE:-}" != 1 ]] && util::confirm "Install user LaunchAgents (session-digest)? It pushes the last conclusion of sessions in allowlisted repositories to the Obsidian vault on GitHub, hourly."; then
   agents+=(local.session-digest)
+  # Deny by default, and outside the repo, as for the Discord relay below.
+  DIGEST_ALLOWLIST="$HOME/.config/session-digest/allowlist"
+  if [[ ! -f "$DIGEST_ALLOWLIST" ]]; then
+    mkdir -p "${DIGEST_ALLOWLIST:h}"
+    print 'cmb-sy/dotfiles' > "$DIGEST_ALLOWLIST"
+    util::info "Created ${DIGEST_ALLOWLIST} (this repo only). One owner/name per line to publish more."
+  fi
 fi
 if (( ${#agents} )); then
   mkdir -p "$HOME/Library/LaunchAgents"

@@ -6,14 +6,18 @@
 #
 #   session-digest
 #
-# Only the tag and the one-line conclusion are written, never a conversation.
+# Only the tag and the one-line conclusion are written, never a conversation,
+# and only for repositories listed in the allowlist: one owner/name per line,
+# # for comments. Other rows, and rows without a repository, are dropped. With no
+# allowlist nothing is written.
 # Times are absolute, so the same rows an hour later give the same table: then
 # nothing is written or committed. Only the digest is committed; anything else
 # staged in the vault stays staged. A rejected push is retried once after
 # `pull --rebase`.
 #
 # Overrides: SESSION_DIGEST_ISSUES (default herdr-issues beside this script),
-# SESSION_DIGEST_VAULT (default ~/develop/obsidian), SESSION_DIGEST_NOW (epoch).
+# SESSION_DIGEST_VAULT (default ~/develop/obsidian), SESSION_DIGEST_NOW (epoch),
+# SESSION_DIGEST_ALLOWLIST (default ~/.config/session-digest/allowlist).
 # Run hourly by launchd via macos/local.session-digest.plist.
 
 set -euo pipefail
@@ -24,15 +28,24 @@ vault="${SESSION_DIGEST_VAULT:-$HOME/develop/obsidian}"
 now="${SESSION_DIGEST_NOW:-$(date +%s)}"
 rel="08_PJ/_セッション状況.md"
 out="$vault/$rel"
+allowlist="${SESSION_DIGEST_ALLOWLIST:-$HOME/.config/session-digest/allowlist}"
+
+if [ ! -r "$allowlist" ]; then
+  echo "session-digest: no allowlist at $allowlist" >&2
+  exit 1
+fi
 
 json="$("$issues" --json)"
 
-body="$(SESSION_DIGEST_NOW="$now" python3 -I -c '
+body="$(SESSION_DIGEST_NOW="$now" ALLOWLIST="$allowlist" python3 -I -c '
 import json, os, sys, time
 rows = json.loads(sys.stdin.read())
 if not isinstance(rows, list):
     sys.exit("session-digest: the list is not an array")
 now = int(os.environ["SESSION_DIGEST_NOW"])
+with open(os.environ["ALLOWLIST"], encoding="utf-8") as f:
+    allowed = {l.split("#")[0].strip().lower() for l in f} - {""}
+rows = [r for r in rows if isinstance(r, dict) and str(r.get("repo") or "").lower() in allowed]
 order = ["作業中", "サブエージェント待ち", "あなた待ち", "相手待ち", "未着手", "指示待ち", "済み"]
 
 def cell(v):
@@ -46,7 +59,7 @@ def key(r):
 
 print("| 札 | リポジトリ | 課題 | 結論 | 最終更新 |")
 print("|---|---|---|---|---|")
-for r in sorted((r for r in rows if isinstance(r, dict)), key=key):
+for r in sorted(rows, key=key):
     repo, num, age = r.get("repo"), r.get("number"), r.get("age_seconds")
     issue = ""
     if isinstance(num, int) and not isinstance(num, bool):
