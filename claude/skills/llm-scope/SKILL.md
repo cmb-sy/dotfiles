@@ -8,7 +8,7 @@ description: 手元の local LLM（llama-server）の動き（段階・語/秒�
 ## 開く
 
 ```bash
-python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm/tools/llm-scope/scope.py --daemon
+python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm.llm-scope/tools/llm-scope/scope.py --daemon
 ```
 
 - 動いていなければ切り離して起動し、ブラウザで http://127.0.0.1:8766/ を開く。動いていれば開くだけ
@@ -19,11 +19,11 @@ python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm/tools/llm-scope/sco
 ## 止める
 
 ```bash
-python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm/tools/llm-scope/scope.py --stop
+python3 /Users/snakashima/develop/aiTaskForce/aitf-local-llm.llm-scope/tools/llm-scope/scope.py --stop
 ```
 
 ## うまくいかないとき
 
 - 「不明」と出る: llama-server に届かないか、`--no-slots` で起動されている。`~/.local/state/llm-scope/scope.log` を読んで原因を伝える
 - 番号が使われていると出る: 8766 を別のプログラムが使っている。`--port` で別の番号にする
-- scope.py が無い: aitf-local-llm の main に tools/llm-scope が入っていない。`git -C /Users/snakashima/develop/aiTaskForce/aitf-local-llm pull` が要るかを本人に聞く
+- scope.py が無い・古い: `/Users/snakashima/develop/aiTaskForce/aitf-local-llm.llm-scope` は aitf-local-llm の main を開いておく作業ツリー。`git -C /Users/snakashima/develop/aiTaskForce/aitf-local-llm.llm-scope fetch origin` の後 `git -C /Users/snakashima/develop/aiTaskForce/aitf-local-llm.llm-scope switch --detach origin/main` で最新にする。作業ツリーが無ければ本人に伝えて止まる
