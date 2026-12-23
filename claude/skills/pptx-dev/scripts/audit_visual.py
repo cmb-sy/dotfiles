@@ -10,7 +10,6 @@ from pathlib import Path
 import yaml
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
-from pptx.util import Emu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

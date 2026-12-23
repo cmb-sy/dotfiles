@@ -29,10 +29,7 @@ def _apply_theme(run, theme: dict, size: int, color_hex: str) -> None:
 
 def render_slide(slide, spec: dict, theme: dict) -> None:
     """Render a single slide spec onto an existing pptx slide. Mutates slide."""
-    from pptx.util import Inches
-
     layout = spec.get("layout", "content")
-    title = spec.get("title", "")
 
     if layout == "title":
         _render_title(slide, spec, theme)
@@ -228,7 +225,7 @@ def _add_diagram_table(slide, table, theme):
     font_size (optional), highlight_rows: [int] (0-based row index into `rows`,
     not counting the header), highlight_fill (hex, optional)
     """
-    from pptx.util import Inches, Pt
+    from pptx.util import Inches
 
     headers = table.get("headers", [])
     rows = table.get("rows", [])
