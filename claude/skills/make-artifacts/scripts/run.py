@@ -51,7 +51,7 @@ def preview(deck, css):
 <link rel="stylesheet" href="{FONT}"><style>@page {{ size: 1920px 1080px; margin: 0 }}
 body {{ margin: 0; -webkit-print-color-adjust: exact }}
 section {{ position: relative; width: 1920px; height: 1080px; overflow: hidden; break-after: page }}
-table {{ border-collapse: collapse; table-layout: fixed }} td {{ border-bottom: 2px solid #d0d4d8 }}
+table {{ border-collapse: collapse; table-layout: fixed }} td, th {{ border-bottom: 2px solid #cfd8d3 }}
 {css}</style></head><body><svg width="0" height="0" style="position:absolute"><defs>
 <marker id="ah" orient="auto-start-reverse" markerWidth="5" markerHeight="5" refX="1" refY="2"><path d="M0 0L4 2L0 4Z"
 fill="context-stroke"/></marker></defs></svg>{body}</body></html>"""

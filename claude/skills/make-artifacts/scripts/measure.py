@@ -45,13 +45,14 @@ def wrap(runs, size, limit):
                 tokens[-1] = (tokens[-1][0] + t, tokens[-1][1] + w)
             else:
                 tokens.append((t, w))
-    lines, cur, chars = [], 0.0, 0
+    lines, cur, chars, ink = [], 0.0, 0, 0.0      # ink: the width without the spaces at the end
     for t, w in tokens:
         if cur and cur + w > limit and t != " ":
-            lines.append((cur, chars))
+            lines.append((ink, chars))
             cur, chars = 0.0, 0
         if t == " " and not cur:
             continue
         cur, chars = cur + w, chars + len(t)
-    lines.append((cur, chars))
+        ink = ink if t == " " else cur
+    lines.append((ink, chars))
     return [(w, n, len(lines) > 1 and i == len(lines) - 1) for i, (w, n) in enumerate(lines)]

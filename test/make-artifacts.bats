@@ -190,6 +190,95 @@ ng() {
   [ "$(jq -r .createdOnFiles.at "$TEST_TMPDIR"/t-*/project/deck.json)" = "2026-01-02T03:04:05Z" ]
 }
 
+@test "行の終わりの空白を幅に数えない" {
+  # 「後の 2 つは」の 2 の後ろで折れる本文
+  deck 'p.cards(60, 120, 840, 0, [("a", "列を消す、生年の列、月に丸める。後の 2 つは、短いコードを書かせる形で通った"), ("b", "c"), ("d", "e")])'
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "棒グラフは 0 を棒なしで出し、全部 0 でも組め、負の値と空の一覧は止まる" {
+  deck 'p.bars(60, 120, 840, [("前", 20.1, "20.1%"), ("無し", 0, "0%"), ("今", 0.5, "0.5%", "on")])'
+  [ "$status" -eq 0 ]
+  [ "$(grep -o 'class="track' "$TEST_TMPDIR"/t-*/project/slides/a.html | wc -l)" -eq 2 ]
+  deck 'p.bars(60, 120, 840, [("無し", 0, "0%")])'
+  [ "$status" -eq 0 ]
+  for body in 'p.bars(60, 120, 840, [("負", -1, "-1%")])' 'p.bars(60, 120, 840, [])' 'p.stats(60, 120, 840, [])' \
+    'p.bars(60, 120, 840, [("a", 1, "1", "blue")])' 'p.bars(60, 120, 840, [("a", 2, "2")], top=1)' \
+    'p.bars(60, 120, 100, [("a", 1, "1")])'; do
+    deck "$body"
+    [ "$status" -eq 1 ]
+    echo "$output" | grep -q '^make-artifacts: '
+  done
+}
+
+@test "数字の列は右にそろい、範囲の外の列は止まる" {
+  deck 'p.table(60, 120, [200, 100], ["a", "b"], [["c", "1"]], num=[1])'
+  [ "$status" -eq 0 ]
+  [ "$(grep -o 'class="right"' "$TEST_TMPDIR"/t-*/project/slides/a.html | wc -l)" -eq 2 ]
+  for arg in num hl bad; do
+    deck "p.table(60, 120, [200, 100], ['a', 'b'], [['c', '1']], $arg=[2])"
+    [ "$status" -eq 1 ]
+    echo "$output" | grep -qF '表に無い列'
+  done
+}
+
+@test "下が大きく空いたページは注意になり、部品の無いページでは言わない" {
+  deck 'p.box(60, 120, 200, 60, "見出し", "本文")'
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF '下が大きく空く'
+  deck 'p.box(60, 120, 200, 300, "見出し", "本文")'
+  [ "$(echo "$output" | grep -cF '下が大きく空く')" -eq 0 ]
+  deck 'pass'
+  [ "$(echo "$output" | grep -cF '下が大きく空く')" -eq 0 ]
+}
+
+@test "判断のお願いは 7 件でも重ならない" {
+  deck 'p.asks(100, [("題", "理由")] * 7)'
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+# cover <title> <points>: builds a deck that is only a cover.
+cover() {
+  rm -rf "$TEST_TMPDIR"/t-*
+  printf 'def build(d):\n    d.cover("会議", "%s", "前置きの文", %s, "担当")\n' "$1" "$2" > "$TEST_TMPDIR/t.py"
+  run "$CMD" "$TEST_TMPDIR/t.py" --no-images
+  echo "$output"
+}
+
+@test "表紙の論点は、文字列・一覧・無しのどれでも組める" {
+  for points in '"論点: 一つめ、二つめ"' '["一つめ", "二つめ", "三つめ"]' '""'; do
+    cover "題" "$points"
+    [ "$status" -eq 0 ]
+  done
+  cover "題" '["一つめ", "二つめ", "三つめ"]'
+  grep -qF '>二つめ</p>' "$TEST_TMPDIR"/t-*/project/slides/cover.html
+}
+
+@test "長い題は、表紙でほかの文に重ならず、中面では NG になる" {
+  long="$(printf '題%.0s' {1..60})"
+  cover "$long" '["一つめ"]'
+  [ "$status" -eq 0 ]
+  # In order: kicker, title, lead, byline. Each must end above the next.
+  grep -E '<(h1|p) style="left:120px' "$TEST_TMPDIR"/t-*/project/slides/cover.html |
+    perl -ne '/top:([\d.]+)px;.*?height:([\d.]+)px/ or die; die "重なる: $_" if $1 < $low - 0.2; $low = $1 + $2; $n++;
+      END { $? ||= $n != 4 }'
+  cover "$long$long$long" '["一つめ"]'
+  [ "$status" -eq 3 ]
+  echo "$output" | grep -qF '文字どうしが重なる'
+  printf 'def build(d):\n    d.page("章", "%s")\n' "$long" > "$TEST_TMPDIR/t.py"
+  run "$CMD" "$TEST_TMPDIR/t.py" --no-images
+  [ "$status" -eq 3 ]
+}
+
+@test "表紙に足した暗い文字は、背景に埋もれると分かる" {
+  printf 'def build(d):\n    p = d.cover("会議", "題", "文")\n    p.text(60, 400, 200, 20, "足した文")\n' > "$TEST_TMPDIR/t.py"
+  run "$CMD" "$TEST_TMPDIR/t.py" --no-images
+  [ "$status" -eq 3 ]
+  echo "$output" | grep -qF '背景に埋もれる'
+}
+
 @test "使い方の誤りは 2 で終わる" {
   run "$CMD"
   [ "$status" -eq 2 ]
@@ -207,10 +296,11 @@ ng() {
   [ "$missing" -eq 0 ]
 }
 
-@test "見本は NG なしで組める" {
+@test "見本は NG も注意も無しで組める" {
   [ -f "$cache/aws-icons.zip" ] || skip "アイコンが未取得"
   cp "$SK/examples/sample.py" "$TEST_TMPDIR/sample.py"
   run "$CMD" "$TEST_TMPDIR/sample.py" --no-images
   echo "$output"
   [ "$status" -eq 0 ]
+  echo "$output" | grep -qF '注意 0 件'
 }

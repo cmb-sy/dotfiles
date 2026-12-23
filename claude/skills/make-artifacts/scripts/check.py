@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 
-from kit import H, L, R, W
+from kit import BOTTOM, H, L, R, TOP, W
 
 EPS = 1.5
-TOP, BOTTOM = 95, 480        # where the content of a page may go
+GAP = 100                    # more empty room than this below the content looks unfinished
 
 
 def hit(a, b, eps=EPS):
@@ -63,13 +63,13 @@ def crosses(a, b):
                for g in segments(a) for h in segments(b))
 
 
-def unreadable(items, i, t):
-    """Is the text the wrong tone for the fill right behind it?"""
+def unreadable(items, i, t, dark_page):
+    """Is the text the wrong tone for the fill right behind it, or for the page itself?"""
     if t.dark is None:
         return False
     behind = [s for s in items[:i] if s.dark is not None and s.kind == "shape"
               and any(hit(k, s.rect) for k in t.ink)]
-    return t.dark != (behind[-1].dark if behind else False)
+    return t.dark != (behind[-1].dark if behind else dark_page)
 
 
 def check_line(items, i, line):
@@ -89,11 +89,26 @@ def check_line(items, i, line):
     return out
 
 
+def marks(t):
+    """The rects an item really fills."""
+    return t.ink if t.kind == "text" else [t.rect]
+
+
+def check_gap(page):
+    """Does the content end far above the note, or above the foot of a page without one?"""
+    ends = [y + h for t in page.items[page.fixed:] for _, y, _, h in marks(t)]
+    if page.kind not in ("page", "highlight") or not ends:
+        return []
+    floor = next((t.rect[1] for t in page.items[:page.fixed] if t.name == "注釈の線"), BOTTOM)
+    gap = floor - max(ends)
+    return [("注意", f"下が大きく空く（あと {gap:.0f}）")] if gap > GAP else []
+
+
 def check_margin(page):
     """Parts added by the author should keep to the content area."""
     out = []
     for t in page.items[page.fixed:]:
-        for x, y, w, h in t.ink if t.kind == "text" else [t.rect]:
+        for x, y, w, h in marks(t):
             if x < L - EPS or x + w > R + EPS or y < TOP or y + h > BOTTOM + EPS:
                 out.append(("注意", f"中身を置く範囲（x {L}〜{R}、y {TOP}〜{BOTTOM}）から出る: {t.name}"))
                 break
@@ -102,7 +117,7 @@ def check_margin(page):
 
 def check_page(page, total):
     """Returns [(level, message)]; level is 'NG' or '注意'."""
-    out, items, sheet = check_margin(page), page.items, (0, 0, W, H)
+    out, items, sheet = check_margin(page) + check_gap(page), page.items, (0, 0, W, H)
     for i, t in enumerate(items):
         if t.kind == "line":
             out += check_line(items, i, t)
@@ -115,7 +130,7 @@ def check_page(page, total):
             out.append(("NG", f"文字が枠からはみ出す: {t.name}"))
         if t.widow:
             out.append(("注意", f"最後の行が 1〜2 文字だけになる: {t.name}"))
-        if i >= page.fixed and unreadable(items, i, t):
+        if i >= page.fixed and unreadable(items, i, t, page.kind == "cover"):
             out.append(("NG", f"文字の色が背景に埋もれる: {t.name}"))
         if t.size < 12:
             out.append(("NG", f"文字が 12pt より小さい: {t.name}"))

@@ -15,6 +15,7 @@ from measure import wrap
 
 W, H = 960, 540
 L, R = 60, 900            # left and right edge of the content
+TOP, BOTTOM = 95, 480     # where the content of a page may go
 LEAD = 1.35               # line height as a multiple of the font size
 
 # Colour names are the variables in deck.css.
@@ -24,6 +25,15 @@ COLORS = (MAIN, DEEP, WHITE, TEXT, MUTE, "red", "faint")
 STYLES = ("card", "soft", "solid", "deep", "plain", "mute", "warn", "stop", "later", "none")
 ALIGN = ("left", "center", "right")
 ANCHOR = ("top", "middle")
+BAR_KINDS = ("", "on", "bad")
+
+BAR, ROW = 12, 30         # thickness of a chart bar, and the height of its row
+# Sizes from roomy to tight. The tight one is for text that does not fit the roomy one.
+CARD_LOOKS = ((14, 13, 12), (13, 12, 9))        # title, body, padding
+ASK_LOOKS = ((16, 13, 16), (14, 12, 12))        # what, why, room above and below added up
+COVER_TITLES = (52, 48, 44, 40, 36)
+PAGE_TITLES = (28, 26, 24)
+SECTION_TITLES = (38, 32, 28)
 
 
 def px(pt):
@@ -68,10 +78,19 @@ class Page:
             raise ValueError(f"p.{self.no}: 制御文字が入っている: {s!r}")
         return self.deck._resolve(s)
 
+    def _lines(self, text, size, w, bold=False):
+        """The text wrapped to width w: what wrap() returns, over all its lines."""
+        return [found for ln in self._refs(text).split("\n") for found in wrap(spans(ln, bold), size, w)]
+
     def height(self, text, size, w, bold=False):
         """Height of the text once wrapped to width w."""
-        return sum(len(wrap(spans(ln, bold), size, w))
-                   for ln in self._refs(text).split("\n")) * size * LEAD
+        return len(self._lines(text, size, w, bold)) * size * LEAD
+
+    def _fits(self, paras, w, h):
+        """Do the paras, (text, size, bold), fit w x h once wrapped?"""
+        tall = sum(self.height(text, size, w, bold) for text, size, bold in paras)
+        wide = max((lw for text, size, bold in paras for lw, *_ in self._lines(text, size, w, bold)), default=0)
+        return tall <= h + 1 and wide <= w + 0.5
 
     def _inline(self, text):
         """Text with **bold** and line breaks, as HTML."""
@@ -206,29 +225,32 @@ class Page:
 
     # ---- composed parts ---------------------------------------------------
 
-    def heading(self, x, y, text, w=400):
-        """A bold line above a group. Returns where the group starts."""
-        self.text(x, y, w, 13 * LEAD, text, 13, True, DEEP)
-        return y + 13 * LEAD + 5
+    def heading(self, x, y, text, w=0):
+        """A bold line above a group. w=0 runs to the right edge. Returns where the group starts."""
+        self.text(x, y, w or R - x, 15 * LEAD, text, 15, True, DEEP)
+        return y + 15 * LEAD + 7
 
     def steps(self, x, y, w, texts, gap=12, start=1):
         """Numbered explanations, top to bottom. Returns the bottom."""
         for i, t in enumerate(texts, start):
-            h = self.height(t, 12, w - 28)
+            h = self.height(t, 13, w - 28)
             self.num(x + 10, y + 10, i)
-            self.text(x + 28, y + 2, w - 28, h, t)
+            self.text(x + 28, y + 1, w - 28, h, t, 13)
             y += max(20, h + 2) + gap
         return y - gap
 
-    def table(self, x, y, widths, header, rows, hl=(), bad=(), size=12, bold_first=True):
-        """A native table. hl / bad: columns to tint green / red. Returns the bottom."""
+    def table(self, x, y, widths, header, rows, hl=(), bad=(), size=12, bold_first=True, num=()):
+        """A native table. hl / bad: columns to tint green / red. num: columns of figures. Returns the bottom."""
         grid = [header, *rows]
         if any(len(r) != len(widths) for r in grid):
             raise ValueError(f"p.{self.no}: 表の列の数がそろっていない")
+        absent = [c for c in (*hl, *bad, *num) if c not in range(len(widths))]
+        if absent:
+            raise ValueError(f"p.{self.no}: 表に無い列（左端が 0）: {', '.join(map(str, absent))}")
         pad = 8
 
         def bold(ri, ci):
-            return ri == 0 or (bold_first and ci == 0)
+            return ri == 0 or (bold_first and ci == 0) or (ci in num and ci in hl)
         heights = [max(self.height(c or " ", size, widths[ci] - 2 * pad, bold(ri, ci))
                        for ci, c in enumerate(row)) + 12 for ri, row in enumerate(grid)]
         cells = []
@@ -237,33 +259,47 @@ class Page:
             for ci, cell in enumerate(row):
                 rect, name = (cx, y, widths[ci], heights[ri]), f"表 {ri + 1} 行 {ci + 1} 列"
                 self.items.append(Item("shape", rect, name, filled=True))
-                self.items.append(self._ink([(cell, size, bold(ri, ci))], *rect, "left", "middle", pad, name))
-                kind = "head" if ri == 0 else "hl" if ci in hl else "bad" if ci in bad else ""
-                cells.append((ri, ci, cell, kind, bold(ri, ci)))
+                align = "right" if ci in num else "left"
+                self.items.append(self._ink([(cell, size, bold(ri, ci))], *rect, align, "middle", pad, name))
+                names = (("hl", ci in hl), ("bad", ci in bad and ci not in hl), ("right", ci in num),
+                         ("first", ri > 0 and bold_first and ci == 0))
+                cells.append((ri, ci, cell, " ".join(n for n, on in names if on), bold(ri, ci)))
                 cx += widths[ci]
             y += heights[ri]
-        self.html.append(self._table_html(x, y - sum(heights), widths, size, cells))
+        top = y - sum(heights)
+        self.html.append(self._table_html(x, top, widths, size, cells))
+        self._rule(x, top - 1, sum(widths), 1.5, "top")
         return y
 
     def _table_html(self, x, y, widths, size, cells):
         rows = {}
-        for ri, ci, cell, kind, bold in cells:
+        for ri, ci, cell, names, bold in cells:
             tag = "th" if ri == 0 else "td"
             w = f' style="width:{widths[ci] / sum(widths):.2%}"' if ri == 0 else ""
-            k = f' class="{kind or "first"}"' if kind or (bold and ri) else ""
+            k = f' class="{names}"' if names else ""
             text = self._inline(cell)
             rows.setdefault(ri, []).append(f"<{tag}{k}{w}>{'<b>' + text + '</b>' if bold and ri else text}</{tag}>")
         body = "\n".join("<tr>" + "".join(r) + "</tr>" for r in rows.values())
         return (f'<table style="left:{px(x)}; top:{px(y)}; width:{px(sum(widths))}; '
                 f'font-size:{px(size)}">\n{body}\n</table>')
 
-    def cards(self, x, y, w, h, items, gap=12, style="card"):
-        """Equal boxes side by side. items: (title, body) or (title, body, style)."""
+    def _rule(self, x, y, w, h=1, kind=""):
+        """A thin line that only decorates, so the check does not see it."""
+        self.html.append(f'<div class="{f"rule {kind}".strip()}" style="{self._at(x, y, w, h)}"></div>')
+
+    def cards(self, x, y, w, h, items, gap=12, style="card", anchor="top"):
+        """Equal boxes side by side. items: (title, body) or (title, body, style). h=0 fits the text."""
         if not items:
             raise ValueError(f"p.{self.no}: 並べるものが無い")
         cw = (w - gap * (len(items) - 1)) / len(items)
+        for size, body_size, pad in CARD_LOOKS:
+            texts = [[p for p in ((it[0], size, True), (it[1], body_size, False)) if p[0]] for it in items]
+            if all(self._fits(paras, cw - 2 * pad, h - 2 * pad if h else H) for paras in texts):
+                break
+        h = h or 2 * pad + max(sum(self.height(t, s, cw - 2 * pad, b) for t, s, b in paras) for paras in texts)
         for i, it in enumerate(items):
-            self.box(x + i * (cw + gap), y, cw, h, it[0], it[1], it[2] if len(it) > 2 else style)
+            self.box(x + i * (cw + gap), y, cw, h, it[0], it[1], it[2] if len(it) > 2 else style,
+                     anchor=anchor, size=size, body_size=body_size, pad=pad)
         return y + h
 
     def strip(self, y, head, items, x=L, w=R - L, h=28):
@@ -279,7 +315,7 @@ class Page:
 
     def flow(self, x, y, w, h, items, gap=22):
         """Boxes joined by arrows, left to right. Same items as cards()."""
-        self.cards(x, y, w, h, items, gap)
+        h = self.cards(x, y, w, h, items, gap, anchor="middle") - y
         cw = (w - gap * (len(items) - 1)) / len(items)
         for i in range(1, len(items)):
             ax = x + i * (cw + gap)
@@ -288,30 +324,83 @@ class Page:
 
     def phase(self, y, h, head, sub, title, lead, items, style="solid", x=L, w=R - L):
         """A period on the left and the flow that happens in it on the right."""
-        self.box(x, y, w, h, style="soft" if style == "solid" else "plain")
+        self.box(x, y, w, h, style="plain")
         self.box(x, y, 110, h, head, sub, style, "center", size=20, pad=4)
         self.text(x + 125, y + 8, w - 140, 18, title, 13, True, DEEP)
         self.text(x + 125, y + 26, w - 140, 17, lead)
         return self.flow(x + 125, y + 50, w - 140, h - 64, items) + 14
 
-    def bar(self, y, text, style="soft", x=L, w=R - L, h=28):
+    def bars(self, x, y, w, items, name_w=0, top=None):
+        """Horizontal bars from one baseline. top: the value of a full-length bar. Returns the bottom.
+
+        items: (name, value, label) or (name, value, label, "on" / "bad").
+        """
+        if not items:
+            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        rows = [(*it, "")[:4] for it in items]
+        top = max(value for _, value, _, _ in rows) if top is None else top
+        for name, value, _, kind in rows:
+            if not value >= 0:
+                raise ValueError(f"p.{self.no}: 棒の値は 0 以上にする: {name} {value}")
+            if value > top:
+                raise ValueError(f"p.{self.no}: 棒の値が top の {top} を超える: {name} {value}")
+            if kind not in BAR_KINDS:
+                raise ValueError(f"p.{self.no}: 棒の種類は on か bad にする: {kind}")
+        if not name_w:
+            name_w = 16 + max(lw for name, *_ in rows for lw, *_ in self._lines(name, 13, W, True))
+        label_w = 90
+        room = w - name_w - label_w
+        if room <= 0:
+            raise ValueError(f"p.{self.no}: 棒を描く幅が無い。w を広げる: {w}")
+        self._rule(x + name_w, y, 1, ROW * len(rows))
+        for i, (name, value, label, kind) in enumerate(rows):
+            cy, on = y + ROW * (i + 0.5), kind == "on"
+            self.text(x, cy - 9, name_w - 12, 18, name, 13, on, DEEP if on else TEXT)
+            length = max(2, room * value / top) if value else 0
+            if length:
+                rect = (x + name_w, cy - BAR / 2, length, BAR)
+                self.items.append(Item("shape", rect, f"棒 {name}", filled=True))
+                self.html.append(f'<div class="{f"track {kind}".strip()}" style="{self._at(*rect)}"></div>')
+            self.text(x + name_w + length + 8, cy - 11, label_w, 22, label, 16 if kind else 14, True,
+                      "red" if kind == "bad" else DEEP)
+        return y + ROW * len(rows)
+
+    def stats(self, x, y, w, items, gap=24):
+        """Figures worth remembering, side by side. items: (figure, what it is). Returns the bottom."""
+        if not items:
+            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        cw = (w - gap * (len(items) - 1)) / len(items)
+        h = max(self.height(what, 13, cw) for _, what in items)
+        for i, (figure, what) in enumerate(items):
+            cx = x + i * (cw + gap)
+            self._rule(cx, y, cw, 1.5, "top")
+            self.text(cx, y + 8, cw, 46, figure, 34, True, MAIN)
+            self.text(cx, y + 56, cw, h, what, 13)
+        return y + 56 + h
+
+    def bar(self, y, text, style="soft", x=L, w=R - L, h=32):
         """One line that closes the page."""
-        self.box(x, y, w, h, body=text, style=style, anchor="middle")
+        size, pad = (13, 12) if self._fits([(text, 13, False)], w - 24, h - 4) else (12, 9)
+        self.box(x, y, w, h, body=text, style=style, anchor="middle", body_size=size, pad=pad)
         return y + h
 
     def asks(self, y, items, choices="承認 ／ 修正 ／ 保留", x=L, w=R - L, gap=8, h=0):
         """Numbered decisions with a blank for the answer. items: (what, why). h: least height."""
-        least = h
+        share = (BOTTOM - 10 - y) / max(1, len(items)) - gap
+        least = h or max(0, min(84, share))
         cw = 150 if choices else 0
         tw = w - 72 - (cw + 24 if choices else 0)
-        for i, (what, why) in enumerate(items, 1):
-            h1, h2 = self.height(what, 14, tw, True), self.height(why, 12, tw)
-            h = max(least, h1 + h2 + 16)
+        for size, why_size, air in ASK_LOOKS:
+            tall = [(self.height(what, size, tw, True), self.height(why, why_size, tw)) for what, why in items]
+            if y + sum(max(least, h1 + h2 + air) + gap for h1, h2 in tall) - gap <= BOTTOM:
+                break
+        for i, ((what, why), (h1, h2)) in enumerate(zip(items, tall), 1):
+            h = max(least, h1 + h2 + air)
             ty = y + (h - h1 - h2) / 2
             self.box(x, y, w, h)
             self.pill(x + 14, y + h / 2 - 15, 30, 30, str(i), size=14)
-            self.text(x + 58, ty, tw, h1, what, 14, True, DEEP)
-            self.text(x + 58, ty + h1, tw, h2, why)
+            self.text(x + 58, ty, tw, h1, what, size, True, DEEP)
+            self.text(x + 58, ty + h1, tw, h2, why, why_size)
             if choices:
                 self.box(x + w - cw - 12, y + h / 2 - 15, cw, 30, body=choices, style="none",
                          align="center", pad=3)
@@ -362,7 +451,9 @@ class Deck:
         return page
 
     @staticmethod
-    def _title(page, x, y, w, h, text, size, colour, tag="h2"):
+    def _title(page, x, y, w, h, text, sizes, colour, tag="h2"):
+        """The largest of the sizes that keeps the title on one line, or the last one."""
+        size = next((s for s in sizes if page._fits([(text, s, True)], w, s * LEAD)), sizes[-1])
         page.title_text = page._refs(text)
         page.text(x, y, w, h, text, size, True, colour, anchor="middle", tag=tag)
         page.items[-1].name = "題"
@@ -375,22 +466,51 @@ class Deck:
 
     def _label(self, page, colour):
         if self.label:
-            page.text(R - 200, 14, 200, 17, self.label, 12, True, colour, "right")
+            page.text(R - 200, 20, 200, 17, self.label, 12, True, colour, "right")
 
     # ---- page types -------------------------------------------------------
 
+    @staticmethod
+    def _cover_size(page, title, w):
+        """The largest size with the title on one line, or on two with more than a scrap on the second."""
+        for size in COVER_TITLES:
+            lines = page._lines(title, size, w, True)
+            short = len(lines) == 1 or (len(lines) == 2 and lines[1][1] > 3)
+            if short and max(lw for lw, *_ in lines) <= w:
+                break
+        return size
+
+    @staticmethod
+    def _cover_points(page, rows):
+        """The topics, with a thin line between them, centred in the right-hand panel."""
+        x, w, air = 680, 220, 14
+        heights = [page.height(t, 15, w, True) for t in rows]
+        y = (H - sum(heights) - 2 * air * len(rows)) / 2
+        for i, (t, h) in enumerate(zip(rows, heights)):
+            if i:
+                page._rule(x, y, w, kind="dim")
+            page.text(x, y + air, w, h, t, 15, True, WHITE)
+            y += h + 2 * air
+
     def cover(self, kicker, title, lead, points="", byline=""):
+        """points: a sentence, or a list of the topics."""
         if any(q.kind == "cover" for q in self.pages):
             raise ValueError("表紙は 1 枚だけにする")
         p = self._new("cover", None)
-        p.html.append(f'<div class="band" style="{p._at(0, 0, W, 320)}"></div>')
-        p.text(L, 150, R - L, 20, kicker, 14, True, WHITE)
-        self._title(p, L, 176, R - L, 54, title, 36, WHITE, "h1")
-        p.text(L, 238, R - L, 46, lead, 16, False, WHITE)
+        w = 520 if points else R - L
         if points:
-            p.text(L, 356, R - L, 46, points, 16, True, DEEP)
+            p.html.append(f'<div class="band" style="{p._at(640, 0, W - 640, H)}"></div>')
+        p.text(L, 60, w, max(20, p.height(kicker, 14, w, True)), kicker, 14, True, "faint")
+        size = self._cover_size(p, title, w)
+        title_h, lead_h = p.height(title, size, w, True), p.height(lead, 17, w)
+        y = (H - title_h - 16 - lead_h) / 2
+        self._title(p, L, y, w, title_h, title, (size,), WHITE, "h1")
+        p.text(L, y + title_h + 16, w, lead_h, lead, 17, False, WHITE)
         if byline:
-            p.text(L, 412, R - L, 17, byline, 12, False, MUTE)
+            h = max(17, p.height(byline, 12, w))
+            p.text(L, BOTTOM - h, w, h, byline, 12, False, "faint")
+        if points:
+            self._cover_points(p, [points] if isinstance(points, str) else points)
         self._label(p, WHITE)
         p.fixed = len(p.items)
         return p
@@ -405,27 +525,27 @@ class Deck:
         cw = (R - L - gap * (len(self.chapters) - 1)) / len(self.chapters)
         for i, name in enumerate(self.chapters, 1):
             x, on = L + (i - 1) * (cw + gap), i == no
-            p.html.append(f'<div class="{"bar on" if on else "bar"}" style="{p._at(x, 36, cw, 3)}"></div>')
-            p.text(x + 10, 46, cw - 10, 18, f"{i:02}　{name}", 13, on, WHITE if on else "faint")
+            p.html.append(f'<div class="{"step on" if on else "step"}" style="{p._at(x, 50, cw, 3)}"></div>')
+            p.text(x, 60, cw, 18, f"{i:02}　{name}", 13, on, WHITE if on else "faint")
         p.text(L, 165, 180, 130, f"{no:02}", 96, True, WHITE)
         if badge:
             p.box(250, 160, 140, 24, badge, align="center", pad=3)
-        self._title(p, 250, 190, R - 250, 54, title, 38, WHITE)
+        self._title(p, 250, 190, R - 250, 54, title, SECTION_TITLES, WHITE)
         p.text(250, 248, R - 250, 44, lead, 16, False, WHITE)
-        if cards:
-            p.cards(L, 382, R - L, 90, cards, gap=16)
         self._footer(p)
+        if cards:       # after the footer: their height follows the text, so the check has to see them
+            p.cards(L, 382, R - L, 0, cards, gap=16)
         return p
 
     def page(self, eyebrow, title, note="", key=None):
         """A content page. Put parts between y=100 and the note."""
         p = self._new("page", key)
-        p.text(L, 36, R - L, 18, eyebrow, 13, True, MAIN)
-        self._title(p, L, 56, R - L, 36, title, 24, DEEP)
+        p.text(L, 20, 600, 17, eyebrow, 12, True, MAIN)
+        self._title(p, L, 42, R - L, 40, title, PAGE_TITLES, DEEP)
         if note:
             h = p.height("※ " + note, 12, 740)
             y = 522 - h
-            p.html.append(f'<div class="rule" style="{p._at(L, y - 6, 740, 1)}"></div>')
+            p._rule(L, y - 6, 740)
             p._record_line([(L, y - 6), (800, y - 6)], "注釈の線")
             p.text(L, y, 740, h, "※ " + note, 12, False, MUTE)
         self._footer(p)
@@ -434,7 +554,7 @@ class Deck:
     def highlight(self, badge, title, key=None):
         """A tinted page for what the reader must act on."""
         p = self._new("highlight", key)
-        p.pill(L, 36, 116, 26, badge, "deep", 13)
-        self._title(p, L, 68, R - L, 36, title, 24, DEEP)
+        p.pill(L, 30, 116, 26, badge, "deep", 13)
+        self._title(p, L, 66, R - L, 40, title, PAGE_TITLES, DEEP)
         self._footer(p)
         return p
