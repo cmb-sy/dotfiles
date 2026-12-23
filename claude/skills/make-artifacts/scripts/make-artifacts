@@ -1,0 +1,56 @@
+#!/bin/bash
+# Turn a deck script into the files of a Slides artifact, and one PNG per page
+# to look at before anything leaves this machine.
+#
+#   make-artifacts <deck.py> [--no-images]
+#   make-artifacts --icons [word]
+#
+# Each run writes to a new folder beside the script; nothing is deleted.
+# Exit: 0 ok, 1 a step failed, 2 usage, 3 the check found something broken
+# (the files are still written, to look at).
+
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd -P)"
+chrome="${MAKE_ARTIFACTS_CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+usage() { echo "使い方: make-artifacts <deck.py> [--no-images] | --icons [語]" >&2; exit 2; }
+# Nothing in the caller's folder may choose the packages or be imported: a deck
+# is often built in a folder that holds files from elsewhere.
+py() {
+  PYTHONPATH="$here" PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1 \
+    uv run --quiet --no-project --no-config --directory "$here" \
+    --default-index https://pypi.org/simple --with pillow==13.0.0 python "$@"
+}
+
+[ $# -ge 1 ] && [ $# -le 2 ] || usage
+if [ "$1" = "--icons" ]; then
+  py -c 'import sys, icons; print("\n".join(n for n in icons.names() if sys.argv[1].lower() in n))' "${2:-}"
+  exit
+fi
+src="$1"
+case "$src" in *.py) ;; *) usage ;; esac
+case "${2:-}" in ''|--no-images) ;; *) usage ;; esac
+[ -f "$src" ] || { echo "make-artifacts: ファイルが無い: $src" >&2; exit 1; }
+
+dir="$(cd "$(dirname "$src")" && pwd -P)"
+stem="$(basename "$src" .py)"
+out="$(mktemp -d "$dir/$stem-$(date +%Y%m%d-%H%M%S)-XXXX")"
+status=0
+py "$here/run.py" "$dir/$stem.py" "$out" || status=$?
+case "$status" in 0|3) ;; *) rmdir "$out" 2>/dev/null || true; exit 1 ;; esac
+[ "${2:-}" != "--no-images" ] || exit "$status"
+
+[ -x "$chrome" ] || { echo "make-artifacts: Chrome が無いので画像を作れない: $chrome" >&2; exit 1; }
+profile="$(mktemp -d)"
+trap 'rm -rf "$profile"' EXIT
+# A folder may be named after the deck, so escape what a URL would read as its own.
+url="file://$(perl -e '$_ = shift; s{([^A-Za-z0-9/._~-])}{sprintf "%%%02X", ord $1}ge; print' "$out/preview.html")"
+# Chrome can hang after printing, so give it a limit and judge by the file.
+perl -e 'alarm 60; exec @ARGV' "$chrome" --headless=new --disable-gpu --user-data-dir="$profile" \
+  --no-first-run --no-pdf-header-footer --virtual-time-budget=8000 \
+  --print-to-pdf="$out/preview.pdf" "$url" >/dev/null 2>&1 || true
+[ -s "$out/preview.pdf" ] || { echo "make-artifacts: 画像を作れなかった" >&2; exit 1; }
+mkdir "$out/images"
+pdftoppm -r 80 -png "$out/preview.pdf" "$out/images/p"
+echo "画像: $out/images/"
+exit "$status"
