@@ -304,3 +304,20 @@ cover() {
   [ "$status" -eq 0 ]
   echo "$output" | grep -qF '注意 0 件'
 }
+
+@test "手順は既定で聞かず、--ask のときだけ承認を待つ" {
+  grep -qF -- '--ask' "$SK/SKILL.md"
+  [ "$(grep -cF '資料ごとに毎回聞く' "$SK/SKILL.md")" -eq 0 ]
+  [ "$(grep -cF '次の 3 つを聞く' "$SK/SKILL.md")" -eq 0 ]
+}
+
+@test "CLAUDE.md の承認と経路の問いは、make-artifacts を例外にしている" {
+  CM="$REPO_DIR/claude/CLAUDE.md"
+  sed -n '/^\*\*問わずに進める場合\*\*/,/^\*\*「いきなり実装」/p' "$CM" | grep -qF 'make-artifacts'
+  sed -n '/^# 外向き操作の承認ゲート/,/^# マルチエージェント/p' "$CM" | grep -qF 'make-artifacts'
+}
+
+@test "資料を渡したあと、issue へのリンクは OK を待ってから貼る" {
+  grep -qF 'gh issue comment' "$SK/SKILL.md"
+  grep -qF 'OK の返事が来るまで貼らない' "$SK/SKILL.md"
+}
