@@ -306,8 +306,7 @@ class Page:
 
     def cards(self, x, y, w, h, items, gap=12, style="card", anchor="top"):
         """Equal boxes side by side. items: (title, body) or (title, body, style). h=0 fits the text."""
-        if not items:
-            raise ValueError(f"p.{self.no}: 並べるものが無い")
+        self._entries(items, (2, 3), "(題, 本文) か (題, 本文, style)")
         cw = (w - gap * (len(items) - 1)) / len(items)
         for size, body_size, pad in CARD_LOOKS:
             texts = [[p for p in ((it[0], size, True), (it[1], body_size, False)) if p[0]] for it in items]
@@ -407,6 +406,7 @@ class Page:
 
     def asks(self, y, items, choices="承認 ／ 修正 ／ 保留", x=L, w=R - L, gap=8, h=0):
         """Numbered decisions with a blank for the answer. items: (what, why). h: least height."""
+        self._entries(items, (2,), "(お願い, 理由)")
         least = h
         cw = 150 if choices else 0
         tw = w - 72 - (cw + 24 if choices else 0)
