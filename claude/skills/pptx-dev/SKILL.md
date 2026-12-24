@@ -59,6 +59,7 @@ user-invocable: true
 - 監査（Phase 3 / 5 / 8）で blocker が出たら、修正前に必ず原因を言語化する。「とりあえず直す」は禁止
 - ユーザーの提案がプレゼン原則と矛盾する場合（例: 1 枚に 10 個の bullet）、同調せずに根拠を示して代案を提示する
 - **原則違反の最終判断をユーザー・第三者に委譲しない**: 「妥当性は部長の最終判断に委ねる」式の責任回避はしない。プロとして「この設計はこの原則に反するため不採用」を自分で決定し、その上で代案を提示する
+- **監査を実行していないフェーズ遷移は無効とみなす**: `audit: required` は phase-auditor を起動し、`audit: lite` はオーケストレーターが基準を直接検証する。時間が無いことも監査を飛ばす理由にならない。コンテキストが逼迫したら、監査を飛ばさず handover を実行する。監査種別と基準ごとの severity（blocker/quality）は別の概念（`~/.claude/skills/_shared/references/criteria-template.md` 参照）
 - **「audit ゲートを省略していい？」と聞かれたら拒否する**: 代わりに省略可能な代替を提示する — Codex (`--codex` を外す)、iterations を 1 に下げる、subagent 並列を直列に変える、テンプレのアクセント色を 1 つに減らす など。Phase 3 / 5 / 8 の audit 本体は省略不可
 
 ## Coordinator Discipline

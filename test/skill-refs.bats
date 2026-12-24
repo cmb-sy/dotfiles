@@ -104,3 +104,13 @@ claude_ref_hits() {
 @test "skills-audit の棚卸しは synced/ を除く" {
   grep -qF 'claude/skills/synced/' "$REPO_DIR/claude/skills/skills-audit/SKILL.md"
 }
+
+# The rules for design docs and skill md live outside CLAUDE.md, so a wrong path
+# there silently drops them.
+@test "CLAUDE.md が読ませる参照ファイルはすべて実在する" {
+  refs="$(grep -oE '~/\.claude/skills/[A-Za-z0-9_/.-]+\.md' "$REPO_DIR/claude/CLAUDE.md" | sort -u)"
+  [ "$(printf '%s\n' "$refs" | grep -c .)" -ge 2 ]
+  for ref in $refs; do
+    [ -f "$REPO_DIR/claude/${ref#*/.claude/}" ] || { echo "missing: $ref"; return 1; }
+  done
+}
