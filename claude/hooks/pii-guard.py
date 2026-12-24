@@ -58,6 +58,8 @@ POSTAL_SKIP_PATHS = [
 # that would catch an actual roster pasted into a document.
 COMBINATION_SKIP_PATHS = [
     r"docs/superpowers/(?:specs|plans)/[^/]*\.md$",
+    # aitf-local-llm のダミーの表の生成器。値は架空の部品だけで、列名の語の組み合わせで当たる
+    r"verification/local-pc/gen_varied\.py$",
 ]
 
 # Email domains that are NOT real PII
