@@ -1,0 +1,397 @@
+#!/usr/bin/env -S python3 -I
+"""Reopen this Claude conversation in a new herdr tab of the same name, then
+close the old tab.
+
+  herdr-reopen-session [--model NAME] [--dry-run]
+
+A running claude keeps the version, model and skills it started with. Resumed
+in a new tab it has the current ones, under the same conversation id, so the
+label herdr-issues keeps for that id stays.
+
+  --model NAME   default: the family of the model that answered last, so that
+                 the newest of it starts
+  --dry-run      print the tab name, folder and launch command; change nothing
+
+Closing the old tab takes down what runs in it, this command included. So a
+detached copy of it (--finish) does the second half: let the answer in
+progress end, close the old tab, see the old claude gone (two of them must
+never write one transcript), start the new one. When it gives up before the
+old tab is closed, it closes the new one instead. The log holds the command
+to resume by hand.
+
+Exits with 2 on wrong usage, and with 1 and the reason on stderr when it
+cannot go on. Overrides: HERDR_BIN, BREW_BIN, HERDR_PANE_ID,
+CLAUDE_CODE_SESSION_ID, CLAUDE_CONFIG_DIR, HERDR_REOPEN_LOG
+(~/.cache/herdr-reopen-session.log), and in seconds HERDR_REOPEN_WAIT (60, for
+the answer), HERDR_REOPEN_TIMEOUT (10, for one herdr or brew call) and
+HERDR_REOPEN_EXIT_WAIT (10, for the old claude to exit by itself; half of it
+more after SIGTERM, then SIGKILL).
+"""
+import argparse
+import contextlib
+import fcntl
+import glob
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+NAME = "herdr-reopen-session"
+
+
+def seconds(variable, default):
+    """A time limit, from the environment when it is set there."""
+    given = os.environ.get(variable) or str(default)
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", given):
+        sys.exit(f"{NAME}: {variable} は秒数で指定する: {given}")
+    return float(given)
+
+
+WAIT = seconds("HERDR_REOPEN_WAIT", 60)
+CALL_LIMIT = seconds("HERDR_REOPEN_TIMEOUT", 10)
+EXIT_WAIT = seconds("HERDR_REOPEN_EXIT_WAIT", 10)
+SETTLED = 4  # readings without work in a row, one a second
+HERDR = os.environ.get("HERDR_BIN") or "herdr"
+BREW = os.environ.get("BREW_BIN") or "brew"
+LOG = os.path.abspath(os.environ.get("HERDR_REOPEN_LOG")
+                      or os.path.expanduser("~/.cache/herdr-reopen-session.log"))
+
+# The functions in .aliases.sh that start claude, by the account's config dir.
+LAUNCHERS = {".claude-work": "claude-work", ".claude-private": "claude-private"}
+SKIP_PERMISSIONS = "--dangerously-skip-permissions"
+PROMPT = "新しいタブで開き直した。途中の作業があれば続け、無ければ何もせず次の指示を待って。"
+
+
+class Stop(Exception):
+    """Why this cannot go on, in words for the user."""
+
+
+def herdr(*args):
+    """Run one herdr command and return what it printed."""
+    what = "herdr " + " ".join(args[:2])
+    try:
+        p = subprocess.run([HERDR, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=CALL_LIMIT)
+    except subprocess.TimeoutExpired:
+        raise Stop(f"{what} が {CALL_LIMIT:g} 秒待っても返らない")
+    except OSError as why:
+        raise Stop(f"{what} を実行できない: {why}")
+    if p.returncode != 0:
+        raise Stop(f"{what} が失敗した: {(p.stderr or p.stdout).strip()}")
+    return p.stdout
+
+
+def ask(key, *args):
+    """The value under .result.<key> of a herdr query. An empty one is no answer
+    either: the pane that asks, its tab and its claude are always there."""
+    try:
+        value = json.loads(herdr(*args))["result"][key]
+    except (ValueError, KeyError, TypeError):
+        value = None
+    if not value:
+        raise Stop(f"herdr {args[0]} {args[1]} の返事を読めない")
+    return value
+
+
+def pane_list():
+    return ask("panes", "pane", "list")
+
+
+def tab_labels():
+    return {t["tab_id"]: t["label"] for t in ask("tabs", "tab", "list")}
+
+
+def refuse_company(panes, pane, tab):
+    """Closing the tab would end any other agent in it."""
+    for p in panes:
+        if p["tab_id"] == tab and p["pane_id"] != pane and p.get("agent"):
+            raise Stop(f"同じタブのペイン {p['pane_id']} で {p['agent']} が動いている")
+
+
+# --- the first half, run by the claude that is to be reopened ---
+
+
+def identify():
+    """This pane, its conversation id, the account's launcher and the transcript."""
+    pane = os.environ.get("HERDR_PANE_ID")
+    if not pane:
+        raise Stop("herdr のペインの中ではない（HERDR_PANE_ID が無い）")
+    in_pane = (ask("agent", "agent", "get", pane).get("agent_session") or {}).get("value") or ""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or in_pane
+    if not re.fullmatch(r"[0-9a-f-]{36}", sid):
+        raise Stop(f"会話 ID を読めない: {sid!r}")
+    if in_pane and sid != in_pane:
+        raise Stop(f"ペイン {pane} の会話（{in_pane}）が、この会話（{sid}）と違う")
+    config = os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))
+    launcher = LAUNCHERS.get(os.path.basename(config))
+    if not launcher:
+        raise Stop(f"アカウントの起動関数が分からない設定フォルダ: {config}")
+    found = glob.glob(os.path.join(glob.escape(config), "projects", "*", sid + ".jsonl"))
+    if len(found) != 1:
+        raise Stop(f"会話の記録が 1 つに決まらない（{len(found)} 件）: {config}/projects/*/{sid}.jsonl")
+    return pane, sid, launcher, found[0]
+
+
+def read_transcript(transcript):
+    """The folder the conversation is filed under, and the last model that
+    answered. cwd changes when a session moves, but --resume looks only in the
+    folder named after the one it started in."""
+    filed_under = os.path.basename(os.path.dirname(transcript.name))
+    cwd = model = None
+    for line in transcript:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue  # the line being written right now
+        where = r.get("cwd")
+        if cwd is None and where and re.sub(r"[^A-Za-z0-9]", "-", where) == filed_under:
+            cwd = where
+        answered = (r.get("message") or {}).get("model")
+        if answered and answered != "<synthetic>" and not r.get("isSidechain"):
+            model = answered
+    if not cwd:
+        raise Stop(f"記録から作業フォルダが決まらない: {transcript.name}")
+    if not os.path.isdir(cwd):
+        raise Stop(f"作業フォルダが無い: {cwd}")
+    return cwd, model
+
+
+def survey(pane, sid, launcher, transcript, model):
+    """All that the rest needs to know, read from herdr and the transcript."""
+    agent = ask("agent", "agent", "get", pane)
+    tab = agent["tab_id"]
+    refuse_company(pane_list(), pane, tab)
+    processes = ask("process_info", "pane", "process-info", "--pane", pane)["foreground_processes"]
+    claudes = [p for p in processes if p["name"] == "claude"]
+    if not claudes:
+        raise Stop(f"ペイン {pane} に claude のプロセスが無い")
+    cwd, last_model = read_transcript(transcript)
+    if model is None:
+        family = re.match(r"claude-(opus|sonnet|haiku|fable)-", last_model or "")
+        model = family.group(1) if family else None
+
+    command = [launcher]
+    if all(SKIP_PERMISSIONS in (p.get("argv") or []) for p in claudes):
+        command.append(SKIP_PERMISSIONS)
+    command += ["--resume", sid]
+    if model:
+        command += ["--model", model]
+    command = shlex.join(command + ["--system-prompt-snapshot", "off", PROMPT])
+    return {
+        "pane": pane, "tab": tab, "workspace": agent["workspace_id"],
+        "label": tab_labels()[tab], "pids": [p["pid"] for p in claudes], "cwd": cwd, "command": command,
+        # The new tab opens in cwd; a shell elsewhere has to go there first.
+        "by_hand": f"cd {shlex.quote(cwd)} && {command}",
+    }
+
+
+def newer_herdr():
+    """What brew says about a newer herdr; nothing when it cannot tell."""
+    try:
+        # brew exits with 1 when it has something to report.
+        return subprocess.run([BREW, "outdated", "--verbose", "herdr"], stdin=subprocess.DEVNULL,
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=CALL_LIMIT,
+                              env={**os.environ, "HOMEBREW_NO_AUTO_UPDATE": "1"}).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def make_tab(job):
+    """Make the new tab; its id and that of its pane. It stays in the back until
+    the old one closes, so that nobody types into it meanwhile."""
+    try:
+        made = json.loads(herdr("tab", "create", "--workspace", job["workspace"], "--cwd", job["cwd"],
+                                "--label", job["label"], "--no-focus"))["result"]
+        pane = made["root_pane"]["pane_id"]
+        if "tab" in made:
+            return made["tab"]["tab_id"], pane
+        return next(p["tab_id"] for p in pane_list() if p["pane_id"] == pane), pane
+    except (Stop, ValueError, KeyError, TypeError, StopIteration) as why:
+        raise Stop(f"新しいタブを作れなかった。空のタブができていたら閉じる: {why}")
+
+
+def take_back(tab):
+    """Close the tab made here, so that giving up leaves nothing behind; not
+    one the user has started an agent in."""
+    try:
+        if any(p["tab_id"] == tab and p.get("agent") for p in pane_list()):
+            raise Stop("別の Claude が動いている")
+        herdr("tab", "close", tab)
+    except Stop as why:
+        print(f"作ったタブ {tab} が残っている: {why}", file=sys.stderr, flush=True)
+
+
+def reopen(args):
+    pane, sid, launcher, path = identify()
+    with open(path, "rb") as transcript:
+        # The detached half inherits this lock and holds it until it ends. A
+        # second run meanwhile would put a second claude on the transcript.
+        try:
+            fcntl.flock(transcript, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Stop("この会話はもう開き直している途中")
+        job = survey(pane, sid, launcher, transcript, args.model)
+        if args.dry_run:
+            print(f"タブ名: {job['label']}")
+            print(f"フォルダ: {job['cwd']}")
+            print(f"起動コマンド: {job['command']}")
+            return
+        newer = newer_herdr()
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a") as log:
+            job["new_tab"], job["new_pane"] = make_tab(job)
+            try:
+                subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--finish", json.dumps(job)],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                 start_new_session=True, pass_fds=(transcript.fileno(),))
+            except OSError as why:
+                take_back(job["new_tab"])
+                raise Stop(f"後始末の処理を起動できない: {why}")
+
+    print(f"新しいタブ: {job['label']}（{job['new_pane']}）")
+    print(f"開き直すコマンド: {job['by_hand']}")
+    print(f"ログ: {LOG}")
+    if newer:
+        print(f"herdr の新しい版あり: {newer}"
+              "（更新: brew upgrade herdr の後に herdr の再起動。全部のタブに影響する）")
+
+
+# --- the second half, detached; its output is the log ---
+
+
+def say(text):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), text, flush=True)
+
+
+def wait_for_answer(pane):
+    """Let the answer in progress end, for WAIT seconds at most. A Stop hook
+    that sends the answer back shows idle for a moment, so it has to stay so."""
+    deadline, still = time.monotonic() + WAIT, 0
+    while time.monotonic() < deadline:
+        try:
+            working = ask("agent", "agent", "get", pane).get("agent_status") == "working"
+        except Stop:
+            working = True  # no reading is no sign that it ended
+        still = 0 if working else still + 1
+        if still == SETTLED:
+            return
+        time.sleep(1)
+
+
+def refuse_occupied(panes, job):
+    """The command must reach a shell, not an agent's input box."""
+    if panes[job["new_pane"]].get("agent"):
+        raise Stop("新しいタブで別の Claude が動いている")
+
+
+def close_old_tab(job):
+    """Give the new tab the name the old one has by now, and close the old one."""
+    panes = {p["pane_id"]: p for p in pane_list()}
+    if job["new_pane"] not in panes:
+        raise Stop("新しいタブがもう無い")
+    refuse_occupied(panes, job)
+    refuse_company(panes.values(), job["pane"], job["tab"])
+    old = panes.get(job["pane"])
+    if old and old["tab_id"] != job["tab"]:
+        raise Stop("元のペインが別のタブへ移された")
+    labels = tab_labels()
+    if job["tab"] not in labels:
+        return  # closed by hand meanwhile
+    label = labels[job["tab"]]
+    if labels.get(job["new_tab"]) != label:
+        try:
+            herdr("tab", "rename", job["new_tab"], label)
+        except Stop as why:
+            say(f"新しいタブの名前を「{label}」に合わせられなかった: {why}")
+    if old and old.get("focused"):
+        with contextlib.suppress(Stop):
+            herdr("tab", "focus", job["new_tab"])
+    try:
+        herdr("tab", "close", job["tab"])
+    except Stop as why:
+        # It may have closed all the same. Unless it is seen to be there, go on:
+        # giving up would close the new tab, and with it the last one.
+        try:
+            there = job["tab"] in tab_labels()
+        except Stop:
+            there = False
+        if there:
+            raise
+        say(f"元のタブが閉じたかを確かめられないまま続ける: {why}")
+
+
+def is_claude(pid):
+    """Whether pid still runs claude. Once that ended, the pid may be another's."""
+    p = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], stdin=subprocess.DEVNULL,
+                       capture_output=True, encoding="utf-8", errors="replace", timeout=CALL_LIMIT)
+    return os.path.basename(p.stdout.strip()) == "claude"
+
+
+def wait_for_exit(pids):
+    """Wait for the old claude to exit, and end it when it does not. False when
+    it is still there after all."""
+    for sig, limit in ((None, EXIT_WAIT), (signal.SIGTERM, EXIT_WAIT / 2), (signal.SIGKILL, EXIT_WAIT / 2)):
+        for pid in filter(is_claude, pids if sig else ()):
+            say(f"元の claude（pid {pid}）が残っているので {sig.name} を送る")
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + limit
+        while True:
+            if not any(map(is_claude, pids)):
+                return True
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+    return False
+
+
+def finish(job):
+    say(f"「{job['label']}」を開き直す。手で開き直すコマンド: {job['by_hand']}")
+    try:
+        wait_for_answer(job["pane"])
+        close_old_tab(job)
+    except Exception as why:
+        take_back(job["new_tab"])
+        say(f"元のタブを残してやめた: {why}")
+        return 1
+    try:
+        if not wait_for_exit(job["pids"]):
+            raise Stop("元の claude が終わらない")
+        panes = {p["pane_id"]: p for p in pane_list()}
+        if job["new_pane"] not in panes:
+            raise Stop("新しいタブがもう無い")
+        refuse_occupied(panes, job)
+        herdr("pane", "run", job["new_pane"], job["command"])
+    except (Stop, OSError, subprocess.SubprocessError) as why:
+        say(f"再開できなかった。上のコマンドで開き直す: {why}")
+        return 1
+    say(f"{job['new_pane']} で再開した")
+    return 0
+
+
+def model_name(text):
+    if not re.fullmatch(r"[A-Za-z0-9._\[\]-]+", text):
+        raise argparse.ArgumentTypeError(f"モデル名に使えない文字がある: {text!r}")
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(prog=NAME, allow_abbrev=False)
+    parser.add_argument("--model", type=model_name, metavar="NAME")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--finish", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.finish:
+        return finish(json.loads(args.finish))
+    try:
+        return reopen(args)
+    except (Stop, OSError) as why:
+        sys.exit(f"{NAME}: {why}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
