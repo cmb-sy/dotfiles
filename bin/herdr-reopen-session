@@ -65,8 +65,11 @@ LAUNCHERS = {".claude-work": "claude-work", ".claude-private": "claude-private"}
 SKIP_PERMISSIONS = "--dangerously-skip-permissions"
 # What the transcript calls a permission mode, and what --permission-mode does.
 MODES = {"default": "manual", **{m: m for m in ("manual", "acceptEdits", "auto", "dontAsk", "plan")}}
-# Limits given at launch; the new claude would run without them.
-LIMITS = ("--disallowedTools", "--disallowed-tools", "--tools", "--settings", "--setting-sources")
+# Launch options that the new claude gets again or does well without. Any other
+# may be a limit it would then run without.
+KNOWN = {SKIP_PERMISSIONS, "--allow-dangerously-skip-permissions", "--permission-mode", "--effort", "--model",
+         "--plugin-dir", "--resume", "-r", "--continue", "-c", "--session-id", "--fork-session", "--name", "-n",
+         "--system-prompt-snapshot", "--verbose"}
 PROMPT = "新しいタブで開き直した。途中の作業があれば続け、無ければ何もせず次の指示を待って。"
 
 
@@ -166,6 +169,16 @@ def read_transcript(transcript):
     return cwd, model, mode
 
 
+def compose(launcher, mode, may_skip, options):
+    """The launch command, in the permission mode of now and not of the launch:
+    shift+tab may have made it stricter. An unknown one asks for everything."""
+    if mode == "bypassPermissions" and may_skip:
+        permission = [SKIP_PERMISSIONS]
+    else:
+        permission = ["--permission-mode", MODES.get(mode, "manual")]
+    return shlex.join([launcher, *permission, *options])
+
+
 def survey(pane, sid, launcher, transcript, model):
     """All that the rest needs to know, read from herdr and the transcript."""
     agent = ask("agent", "agent", "get", pane)
@@ -176,25 +189,20 @@ def survey(pane, sid, launcher, transcript, model):
     if not claudes:
         raise Stop(f"ペイン {pane} に claude のプロセスが無い")
     argvs = [p.get("argv") or [] for p in claudes]
-    for given in (a.split("=")[0] for argv in argvs for a in argv):
-        if given in LIMITS:
-            raise Stop(f"{given} を付けて起動した会話は、制限が外れるので開き直せない")
+    for option in (a.split("=")[0] for argv in argvs for a in argv[1:]):
+        if re.fullmatch(r"--?[A-Za-z][A-Za-z-]*", option) and option not in KNOWN:
+            raise Stop(f"{option} を付けて起動した会話は、その指定が外れるので開き直せない")
     cwd, last_model, mode = read_transcript(transcript)
     if model is None:
         family = re.match(r"claude-(opus|sonnet|haiku|fable)-", last_model or "")
         model = family.group(1) if family else None
 
-    command = [launcher]
-    # The mode of now, not of the launch: shift+tab may have made it stricter.
-    if mode in MODES:
-        command += ["--permission-mode", MODES[mode]]
-    elif mode == "bypassPermissions" and all(SKIP_PERMISSIONS in argv for argv in argvs):
-        command.append(SKIP_PERMISSIONS)
-    command += ["--resume", sid]
-    if model:
-        command += ["--model", model]
-    command = shlex.join(command + ["--system-prompt-snapshot", "off", PROMPT])
+    options = ["--resume", sid] + (["--model", model] if model else [])
+    options += ["--system-prompt-snapshot", "off", PROMPT]
+    may_skip = all(SKIP_PERMISSIONS in argv for argv in argvs)
+    command = compose(launcher, mode, may_skip, options)
     return {
+        "launcher": launcher, "may_skip": may_skip, "options": options, "transcript": transcript.name,
         "pane": pane, "tab": tab, "workspace": agent["workspace_id"],
         "label": tab_labels()[tab], "pids": [p["pid"] for p in claudes], "cwd": cwd, "command": command,
         # The new tab opens in cwd; a shell elsewhere has to go there first.
@@ -378,7 +386,10 @@ def finish(job):
         if job["new_pane"] not in panes:
             raise Stop("新しいタブがもう無い")
         refuse_occupied(panes, job)
-        herdr("pane", "run", job["new_pane"], job["command"])
+        # Read again: the mode may have changed while the answer ended.
+        with open(job["transcript"], "rb") as transcript:
+            mode = read_transcript(transcript)[2]
+        herdr("pane", "run", job["new_pane"], compose(job["launcher"], mode, job["may_skip"], job["options"]))
     except (Stop, OSError, subprocess.SubprocessError) as why:
         say(f"再開できなかった。上のコマンドで開き直す: {why}")
         return 1

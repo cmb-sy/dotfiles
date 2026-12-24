@@ -213,7 +213,7 @@ planned() {
   grep -qxF "<tab><create><--workspace><w1><--cwd><$T/work><--label><#1 題><--no-focus>" "$T/calls"
   grep -qxF '<tab><close><w1:t1>' "$T/calls"
   grep -qF '<pane><run><w1:p9><' "$T/calls"
-  [ "$(typed)" = "<claude-work><--resume><$SID><--model><opus><--system-prompt-snapshot><off><$SAY>" ]
+  [ "$(typed)" = "<claude-work><--permission-mode><manual><--resume><$SID><--model><opus><--system-prompt-snapshot><off><$SAY>" ]
 }
 
 @test "利用者が別のタブにいるときは、新しいタブへ画面を移さない" {
@@ -277,22 +277,34 @@ planned() {
 @test "確認を省いて起動しても、途中で変えた権限のほうを引き継ぐ" {
   state '(.procs[] | select(.name == "claude")).argv += ["--dangerously-skip-permissions"]'
   # Nothing recorded: ask, rather than skip.
-  echo >> "$TX"
-  [ "$(planned | grep -c -- '<--dangerously-skip-permissions>')" -eq 0 ]
+  printf '\n' >> "$TX"
+  planned | grep -qF '<claude-work><--permission-mode><manual><--resume>'
   echo '{"permissionMode":"bypassPermissions"}' >> "$TX"
   echo '{"permissionMode":"plan"}' >> "$TX"
   echo '{"permissionMode":"bypassPermissions","isSidechain":true}' >> "$TX"
   planned | grep -qF '<claude-work><--permission-mode><plan><--resume>'
-  echo '{"permissionMode":"default"}' >> "$TX"
-  planned | grep -qF '<claude-work><--permission-mode><manual><--resume>'
-  # An unknown mode adds nothing.
   echo '{"permissionMode":"someday"}' >> "$TX"
-  planned | grep -qF '<claude-work><--resume>'
+  planned | grep -qF '<claude-work><--permission-mode><manual><--resume>'
 }
 
-@test "使えるツールを絞って起動した会話は、制限が外れるので開き直さない" {
-  state '(.procs[] | select(.name == "claude")).argv += ["--disallowedTools=Bash"]'
-  refused '--disallowedTools'
+@test "確認を省く指定なしで起動した会話は、記録が省く状態でも確認ありで開く" {
+  printf '\n%s\n' '{"permissionMode":"bypassPermissions"}' >> "$TX"
+  planned | grep -qF '<claude-work><--permission-mode><manual><--resume>'
+}
+
+@test "待っている間に権限を変えたら、変えた後の権限で開き直す" {
+  state '(.procs[] | select(.name == "claude")).argv += ["--dangerously-skip-permissions"]'
+  printf '\n%s\n' '{"permissionMode":"bypassPermissions"}' >> "$TX"
+  meanwhile "echo '{\"permissionMode\":\"plan\"}' >> '$TX'"
+  reopen
+  typed | grep -qF '<claude-work><--permission-mode><plan><--resume>'
+}
+
+@test "引き継げない指定を付けて起動した会話は、開き直さない" {
+  for option in --disallowedTools=Bash --strict-mcp-config --agent --append-system-prompt --settings; do
+    state --arg o "$option" '(.procs[] | select(.name == "claude")).argv = ["claude", "--effort", "low", $o, "x"]'
+    refused "${option%%=*}"
+  done
 }
 
 @test "最後に答えたモデルが fable なら fable の最新で開く" {
@@ -309,7 +321,7 @@ planned() {
 @test "系列の分からないモデルなら --model を付けず、既定に任せる" {
   printf '\n' >> "$TX"
   record "$T/work" other-model-1
-  [ "$(planned)" = "<claude-work><--resume><$SID><--system-prompt-snapshot><off><$SAY>" ]
+  [ "$(planned)" = "<claude-work><--permission-mode><manual><--resume><$SID><--system-prompt-snapshot><off><$SAY>" ]
 }
 
 @test "途中で別のフォルダへ移った会話も、記録の保存先のフォルダで開く" {
@@ -332,7 +344,7 @@ planned() {
   mv "$T/.claude-work" "$T/.claude-private"
   ln -s .claude-private "$T/.claude"
   unset CLAUDE_CONFIG_DIR
-  planned | grep -qF '<claude-private><--resume>'
+  planned | grep -qF '<claude-private><--permission-mode><manual><--resume>'
 }
 
 @test "同じタブで別の Claude が動いていれば、何も変えずに止まる" {
@@ -542,7 +554,7 @@ how_it_ended() {
   printf '%s\n' "$output" | grep -qF "$T/log"
   by_hand="$(printf '%s\n' "$output" | sed -n 's/^開き直すコマンド: //p')"
   claude-work() { printf '%s %s' "$PWD" "$*"; }
-  [ "$(cd "$T/work" && eval "$by_hand")" = "$dir --resume $SID --model opus --system-prompt-snapshot off $SAY" ]
+  [ "$(cd "$T/work" && eval "$by_hand")" = "$dir --permission-mode manual --resume $SID --model opus --system-prompt-snapshot off $SAY" ]
   [ -z "$(find "$T" -name pwned)" ]
   grep -qF -- "$by_hand" "$T/at-close/log"
 }
