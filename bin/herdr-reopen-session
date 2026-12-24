@@ -63,6 +63,10 @@ LOG = os.path.abspath(os.environ.get("HERDR_REOPEN_LOG")
 # The functions in .aliases.sh that start claude, by the account's config dir.
 LAUNCHERS = {".claude-work": "claude-work", ".claude-private": "claude-private"}
 SKIP_PERMISSIONS = "--dangerously-skip-permissions"
+# What the transcript calls a permission mode, and what --permission-mode does.
+MODES = {"default": "manual", **{m: m for m in ("manual", "acceptEdits", "auto", "dontAsk", "plan")}}
+# Limits given at launch; the new claude would run without them.
+LIMITS = ("--disallowedTools", "--disallowed-tools", "--tools", "--settings", "--setting-sources")
 PROMPT = "新しいタブで開き直した。途中の作業があれば続け、無ければ何もせず次の指示を待って。"
 
 
@@ -137,11 +141,11 @@ def identify():
 
 
 def read_transcript(transcript):
-    """The folder the conversation is filed under, and the last model that
-    answered. cwd changes when a session moves, but --resume looks only in the
+    """The folder the conversation is filed under, the last model that answered
+    and the permission mode in force. cwd changes when a session moves, but --resume looks only in the
     folder named after the one it started in."""
     filed_under = os.path.basename(os.path.dirname(transcript.name))
-    cwd = model = None
+    cwd = model = mode = None
     for line in transcript:
         try:
             r = json.loads(line)
@@ -150,6 +154,8 @@ def read_transcript(transcript):
         where = r.get("cwd")
         if cwd is None and where and re.sub(r"[^A-Za-z0-9]", "-", where) == filed_under:
             cwd = where
+        if r.get("permissionMode") and not r.get("isSidechain"):
+            mode = r["permissionMode"]
         answered = (r.get("message") or {}).get("model")
         if answered and answered != "<synthetic>" and not r.get("isSidechain"):
             model = answered
@@ -157,7 +163,7 @@ def read_transcript(transcript):
         raise Stop(f"記録から作業フォルダが決まらない: {transcript.name}")
     if not os.path.isdir(cwd):
         raise Stop(f"作業フォルダが無い: {cwd}")
-    return cwd, model
+    return cwd, model, mode
 
 
 def survey(pane, sid, launcher, transcript, model):
@@ -169,13 +175,20 @@ def survey(pane, sid, launcher, transcript, model):
     claudes = [p for p in processes if p["name"] == "claude"]
     if not claudes:
         raise Stop(f"ペイン {pane} に claude のプロセスが無い")
-    cwd, last_model = read_transcript(transcript)
+    argvs = [p.get("argv") or [] for p in claudes]
+    for given in (a.split("=")[0] for argv in argvs for a in argv):
+        if given in LIMITS:
+            raise Stop(f"{given} を付けて起動した会話は、制限が外れるので開き直せない")
+    cwd, last_model, mode = read_transcript(transcript)
     if model is None:
         family = re.match(r"claude-(opus|sonnet|haiku|fable)-", last_model or "")
         model = family.group(1) if family else None
 
     command = [launcher]
-    if all(SKIP_PERMISSIONS in (p.get("argv") or []) for p in claudes):
+    # The mode of now, not of the launch: shift+tab may have made it stricter.
+    if mode in MODES:
+        command += ["--permission-mode", MODES[mode]]
+    elif mode == "bypassPermissions" and all(SKIP_PERMISSIONS in argv for argv in argvs):
         command.append(SKIP_PERMISSIONS)
     command += ["--resume", sid]
     if model:

@@ -267,9 +267,32 @@ planned() {
   [ "$(order)" = "tab create,tab close,pane run" ]
 }
 
-@test "権限の確認を省く指定は、元の claude に付いていれば付ける" {
+@test "権限の確認を省く指定は、元の claude に付いていて、いまも有効なら付ける" {
   state '(.procs[] | select(.name == "claude")).argv += ["--dangerously-skip-permissions"]'
+  # The first line break ends the line cut short in setup.
+  printf '\n%s\n' '{"permissionMode":"bypassPermissions"}' >> "$TX"
   [ "$(planned)" = "<claude-work><--dangerously-skip-permissions><--resume><$SID><--model><opus><--system-prompt-snapshot><off><$SAY>" ]
+}
+
+@test "確認を省いて起動しても、途中で変えた権限のほうを引き継ぐ" {
+  state '(.procs[] | select(.name == "claude")).argv += ["--dangerously-skip-permissions"]'
+  # Nothing recorded: ask, rather than skip.
+  echo >> "$TX"
+  [ "$(planned | grep -c -- '<--dangerously-skip-permissions>')" -eq 0 ]
+  echo '{"permissionMode":"bypassPermissions"}' >> "$TX"
+  echo '{"permissionMode":"plan"}' >> "$TX"
+  echo '{"permissionMode":"bypassPermissions","isSidechain":true}' >> "$TX"
+  planned | grep -qF '<claude-work><--permission-mode><plan><--resume>'
+  echo '{"permissionMode":"default"}' >> "$TX"
+  planned | grep -qF '<claude-work><--permission-mode><manual><--resume>'
+  # An unknown mode adds nothing.
+  echo '{"permissionMode":"someday"}' >> "$TX"
+  planned | grep -qF '<claude-work><--resume>'
+}
+
+@test "使えるツールを絞って起動した会話は、制限が外れるので開き直さない" {
+  state '(.procs[] | select(.name == "claude")).argv += ["--disallowedTools=Bash"]'
+  refused '--disallowedTools'
 }
 
 @test "最後に答えたモデルが fable なら fable の最新で開く" {
