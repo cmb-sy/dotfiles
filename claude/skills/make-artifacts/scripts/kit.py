@@ -16,6 +16,7 @@ from measure import wrap
 W, H = 960, 540
 L, R = 60, 900            # left and right edge of the content
 TOP, BOTTOM = 95, 480     # where the content of a page may go
+NOTE_GAP = 12             # room between the content and the line above the note
 LEAD = 1.35               # line height as a multiple of the font size
 
 # Colour names are the variables in deck.css.
@@ -71,6 +72,8 @@ class Page:
         self.texts: list[str] = []
         self.title_text = ""
         self.fixed = 0              # items below this index belong to the page type
+        self.pill_numbers: list[int] = []            # from pills such as "3 登録"
+        self.floor = BOTTOM         # how far down the content should reach
 
     # ---- primitives -------------------------------------------------------
 
@@ -167,6 +170,8 @@ class Page:
     def pill(self, x, y, w, h, text, style="solid", size=12):
         """A small filled label. May sit on top of an arrow."""
         self.box(x, y, w, h, title=text, style=style, align="center", size=size, pad=3)
+        if m := re.match(r"(\d{1,2})(?:[.．]?\s+(?!件|社|人|回|日|分|時|年|か月|台|つ|%)\S|$)", str(text)):
+            self.pill_numbers.append(int(m[1]))
 
     def tag(self, cx, y, text, style="warn", size=12):
         """A label as wide as its text, centred on cx. Returns its bottom."""
@@ -242,8 +247,11 @@ class Page:
             y += max(20, h + 2) + gap
         return y - gap
 
-    def table(self, x, y, widths, header, rows, hl=(), bad=(), size=12, bold_first=True, num=()):
-        """A native table. hl / bad: columns to tint green / red. num: columns of figures. Returns the bottom."""
+    def table(self, x, y, widths, header, rows, hl=(), bad=(), size=12, bold_first=True, num=(), h=0):
+        """A native table. hl / bad: columns to tint green / red. num: columns of figures. h: least height.
+
+        Returns the bottom.
+        """
         grid = [header, *rows]
         if any(len(r) != len(widths) for r in grid):
             raise ValueError(f"p.{self.no}: 表の列の数がそろっていない")
@@ -256,6 +264,8 @@ class Page:
             return ri == 0 or (bold_first and ci == 0) or (ci in num and ci in hl)
         heights = [max(self.height(c or " ", size, widths[ci] - 2 * pad, bold(ri, ci))
                        for ci, c in enumerate(row)) + 12 for ri, row in enumerate(grid)]
+        spare = max(0, h - sum(heights)) / len(grid)         # shared out evenly over the rows
+        heights = [tall + spare for tall in heights]
         cells = []
         for ri, row in enumerate(grid):
             cx = x
@@ -273,15 +283,17 @@ class Page:
                 cx += widths[ci]
             y += heights[ri]
         top = y - sum(heights)
-        self.html.append(self._table_html(x, top, widths, size, cells))
+        self.html.append(self._table_html(x, top, widths, size, cells, 6 + spare / 2))
         self._rule(x, top - 1, sum(widths), 1.5, "top", "表の上の線")
         return y
 
-    def _table_html(self, x, y, widths, size, cells):
+    def _table_html(self, x, y, widths, size, cells, air):
         rows = {}
+        room = f"padding:{px(air)} 16px" if air > 6 else ""
         for ri, ci, cell, names, bold in cells:
             tag = "th" if ri == 0 else "td"
-            w = f' style="width:{widths[ci] / sum(widths):.2%}"' if ri == 0 else ""
+            look = "; ".join(s for s in (f"width:{widths[ci] / sum(widths):.2%}" if ri == 0 else "", room) if s)
+            w = f' style="{look}"' if look else ""
             k = f' class="{names}"' if names else ""
             text = self._inline(cell)
             rows.setdefault(ri, []).append(f"<{tag}{k}{w}>{'<b>' + text + '</b>' if bold and ri else text}</{tag}>")
@@ -566,6 +578,7 @@ class Deck:
             h = p.height("※ " + note, 12, 740)
             y = 522 - h
             p._rule(L, y - 6, 740, name="注釈の線")
+            p.floor = min(BOTTOM, y - 6 - NOTE_GAP)
             p.text(L, y, 740, h, "※ " + note, 12, False, MUTE)
         self._footer(p)
         return p

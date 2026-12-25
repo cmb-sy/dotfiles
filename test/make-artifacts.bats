@@ -231,10 +231,41 @@ ng() {
   deck 'p.box(60, 120, 200, 60, "見出し", "本文")'
   [ "$status" -eq 0 ]
   echo "$output" | grep -qF '下が大きく空く'
-  deck 'p.box(60, 120, 200, 300, "見出し", "本文")'
+  deck 'p.box(60, 120, 200, 320, "見出し", "本文")'
+  echo "$output" | grep -qF '下が大きく空く'
+  deck 'p.box(60, 120, 200, p.floor - 120, "見出し", "本文")'
   [ "$(echo "$output" | grep -cF '下が大きく空く')" -eq 0 ]
   deck 'pass'
   [ "$(echo "$output" | grep -cF '下が大きく空く')" -eq 0 ]
+}
+
+@test "注釈のあるページの floor は注釈の線より上になり、そこまで届けば空きと言わない" {
+  printf 'def build(d):\n    p = d.page("章", "題", "一\\n二\\n三", key="a")\n    p.box(60, 120, 200, p.floor - 120, "見出し")\n' > "$TEST_TMPDIR/t.py"
+  run "$CMD" "$TEST_TMPDIR/t.py" --no-images
+  echo "$output"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF '注意 0 件'
+}
+
+@test "表は h= まで行を等しく広げ、文字に足りない h= では縮まない" {
+  deck 'y = p.table(60, 120, [300, 300], ["a", "b"], [["c", "d"]], h=300); p.text(60, y + 10, 300, 18, f"下端 {y:.0f}")'
+  [ "$status" -eq 0 ]
+  cat "$TEST_TMPDIR"/t-*/project/slides/a.html | grep -qF '下端 420'
+  [ "$(grep -oE 'padding:[0-9.]+px 16px' "$TEST_TMPDIR"/t-*/project/slides/a.html | sort -u | wc -l)" -eq 1 ]
+  deck 'y = p.table(60, 120, [300, 300], ["a", "b"], [["c", "d"]], h=1); p.text(60, y + 10, 300, 18, f"下端 {y:.0f}")'
+  cat "$TEST_TMPDIR"/t-*/project/slides/a.html | grep -qF '下端 176'
+}
+
+@test "図の番号の抜けは注意になり、続いた番号と数量の札は通す" {
+  for body in 'p.num(100, 200, 3); p.num(200, 200, 4)' 'p.pill(60, 200, 100, 24, "3 登録")' 'p.num(100, 200, 1); p.pill(160, 200, 100, 24, "3 登録")'; do
+    deck "$body"
+    echo "$output" | grep -qF '番号が 1 から続いていない' || return 1
+  done
+  for body in 'p.steps(60, 120, 300, ["a", "b"]); p.num(500, 200, 2)' 'p.pill(60, 200, 100, 24, "3 件")' \
+    'p.pill(60, 200, 100, 24, "1 照会"); p.pill(260, 200, 100, 24, "2 登録")' 'p.asks(120, [("題", "理由")] * 3)'; do
+    deck "$body"
+    [ "$(echo "$output" | grep -cF '番号が 1 から')" -eq 0 ] || return 1
+  done
 }
 
 @test "判断のお願いは 7 件でも重ならない" {

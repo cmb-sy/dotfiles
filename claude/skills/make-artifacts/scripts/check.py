@@ -6,7 +6,7 @@ import re
 from kit import BOTTOM, H, L, R, TOP, W
 
 EPS = 1.5
-GAP = 100                    # more empty room than this below the content looks unfinished
+GAP = 30                     # more empty room than this below the content looks unfinished
 
 
 def hit(a, b, eps=EPS):
@@ -99,9 +99,16 @@ def check_gap(page):
     ends = [y + h for t in page.items[page.fixed:] for _, y, _, h in marks(t)]
     if page.kind not in ("page", "highlight") or not ends:
         return []
-    floor = next((t.rect[1] for t in page.items[:page.fixed] if t.name == "注釈の線"), BOTTOM)
-    gap = floor - max(ends)
-    return [("注意", f"下が大きく空く（あと {gap:.0f}）")] if gap > GAP else []
+    gap = page.floor - max(ends)
+    return [("注意", f"下が大きく空く（あと {gap:.0f}。y = {page.floor:.0f} まで広げる）")] if gap > GAP else []
+
+
+def check_numbers(page):
+    """Do the circled numbers and the numbers that open a pill run 1, 2, 3 with none left out?"""
+    found = {int(m[1]) for t in page.items[page.fixed:] if t.kind == "text"
+             for m in [re.fullmatch(r"番号 (\d+)", t.name)] if m} | set(page.pill_numbers)
+    missing = sorted(set(range(1, max(found, default=0) + 1)) - found)
+    return [("注意", f"番号が 1 から続いていない（無い番号: {'、'.join(map(str, missing))}）")] if missing else []
 
 
 def check_margin(page):
@@ -117,7 +124,7 @@ def check_margin(page):
 
 def check_page(page, total):
     """Returns [(level, message)]; level is 'NG' or '注意'."""
-    out, items, sheet = check_margin(page) + check_gap(page), page.items, (0, 0, W, H)
+    out, items, sheet = check_margin(page) + check_gap(page) + check_numbers(page), page.items, (0, 0, W, H)
     for i, t in enumerate(items):
         if t.kind == "line":
             out += check_line(items, i, t)
