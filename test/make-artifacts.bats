@@ -413,3 +413,25 @@ cover() {
   grep -qF '"issueLink": "asked"' "$SK/SKILL.md"
   grep -qF -- '--body-file' "$SK/SKILL.md"
 }
+
+purpose() { sed -n '/^## 0\. 用途を選んでもらう/,/^## 1\. /p' "$SK/SKILL.md"; }
+
+@test "用途は最初に 1 回だけ選んでもらい、分かっているときと直すときは聞かない" {
+  purpose | grep -qF 'AskUserQuestion'
+  for flag in --study --share; do purpose | grep -qF -- "$flag"; done
+  purpose | grep '^- 出した資料を直すとき' | grep -qF '聞かない'
+  purpose | grep -qF '`purpose`'
+}
+
+@test "理解用は省かず専門的に、共有用は仕組みを省いて報告にする" {
+  purpose | sed -n '/^### 理解用/,/^### 共有用/p' | grep -qF '原稿の内容を省かない'
+  purpose | sed -n '/^### 共有用/,$p' | grep -qF '仕組みの説明は載せない'
+}
+
+@test "同じ題の理解用と共有用は、置き場所が分かれる" {
+  purpose | grep -qF '<題>-理解用'
+}
+
+@test "CLAUDE.md は、理解用の資料の解説を例外にしている" {
+  grep '^- 学習向けの解説は書かない' "$REPO_DIR/claude/CLAUDE.md" | grep -qF 'make-artifacts の理解用'
+}
