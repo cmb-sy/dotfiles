@@ -701,8 +701,10 @@ def mode_pre_tool_use(payload: dict) -> int:
     # For Bash: detect git commit and scan staged diff
     if tool == "Bash":
         cmd = data.get("command", "")
-        if re.search(r"\bgit\s+commit\b", cmd):
-            return mode_git_commit_scan()
+        cmd = cmd.replace("\\\n", " ")  # a backslash-newline joins two lines
+        commits = [m.group(1) for m in GIT_COMMIT.finditer(cmd)]
+        if commits:
+            return mode_git_commit_scan(cmd, commits)
         return scan_and_report(text, "Bash")
 
     return scan_and_report(text, tool, file_path)
@@ -758,7 +760,114 @@ def decode_diff(raw: bytes) -> str:
         return raw.decode("cp932", errors="replace")
 
 
-def mode_git_commit_scan() -> int:
+# One git global option. The value may be quoted, attached with "=", or a
+# separate word (only the options listed here take a separate word).
+# The branches never match the same text: an overlap would make the match
+# time grow exponentially, and a hook killed at 5 s lets the commit through.
+_GIT_WORD = (
+    r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|\$\((?:[^()]|\([^()]*\))*\)"""
+    r"""|(?!\$\()[^\s"';&|\\])+"""
+)
+_GIT_WORD_OPTIONS = (
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+    "--attr-source",
+)
+_GIT_TAKES_WORD = "(?:" + "|".join(_GIT_WORD_OPTIONS) + r")\s"
+_GIT_OPTION = (
+    r"\s+(?:" + _GIT_TAKES_WORD + r"\s*" + _GIT_WORD
+    + r"|(?!" + _GIT_TAKES_WORD + r")-" + _GIT_WORD + r")"
+)
+# `git commit` with any global options in between (`git -C <dir> commit`).
+GIT_COMMIT = re.compile(r"\bgit((?:" + _GIT_OPTION + r"){0,20})\s+commit(?![\w-])")
+# Options that decide which repository is committed to. Only these are passed
+# on to `git diff`: `-c` could make the diff itself run a program.
+GIT_PLACE_OPTIONS = ("-C", "--git-dir", "--work-tree")
+
+
+UNKNOWN_PLACE = (
+    "commit する場所が読み取れず、個人情報を検査できない。"
+    "git -C には絶対パスをそのまま書いてください"
+)
+
+
+class UnknownPlace(Exception):
+    """The repository of a commit cannot be told from the command text."""
+
+
+def unquote(word: str) -> str:
+    import shlex
+
+    try:
+        return "".join(shlex.split(word))
+    except ValueError:
+        raise UnknownPlace from None
+
+
+def resolve_word(word: str, cmd: str) -> str:
+    """Expand $NAME / ${NAME} / ~ in a path, from the command or the env."""
+    def value(m: re.Match) -> str:
+        name = m.group(1) or m.group(2)
+        found = {unquote(w) for w in re.findall(
+            r"(?:^|[\s;&|(])" + name + r"=(" + _GIT_WORD + r")", cmd)}
+        if len(found) > 1:
+            raise UnknownPlace
+        got = found.pop() if found else os.environ.get(name, "")
+        if not got:
+            raise UnknownPlace
+        return got
+
+    out = word
+    for _ in range(3):  # a variable may be built from another one
+        out = re.sub(r"\$(?:\{(\w+)\}|(\w+))", value, out)
+    if re.search(r"[$`]", out):
+        raise UnknownPlace
+    return os.path.expanduser(out)
+
+
+def place_args(options: str, cmd: str) -> list[str]:
+    """The arguments that make `git diff` look at the committed repository."""
+    import shlex
+
+    try:
+        words = shlex.split(options)
+    except ValueError:
+        raise UnknownPlace from None
+    args: list[str] = []
+    i = 0
+    while i < len(words):
+        name, eq, attached = words[i].partition("=")
+        if name in GIT_PLACE_OPTIONS:
+            if not eq:
+                i += 1
+                attached = words[i] if i < len(words) else ""
+            path = resolve_word(attached, cmd)
+            args += ["-C", path] if name == "-C" else [f"{name}={path}"]
+        elif words[i] in _GIT_WORD_OPTIONS:
+            i += 1
+        i += 1
+    return args
+
+
+def scan_commits(cmd: str, commits) -> int:
+    places: list[list[str]] = []
+    for options in commits:
+        try:
+            args = place_args(options, cmd)
+        except UnknownPlace:
+            return block_unscanned_commit(UNKNOWN_PLACE)
+        if args not in places:
+            places.append(args)
+    # With a place, the command text is scanned too, as for any other command.
+    # A plain commit is not: its attribution line would always be blocked.
+    worst = 0
+    if any(places):
+        text = "\n".join(
+            p for line in cmd.splitlines() for p in split_long_line(line))
+        worst = scan_and_report(text, "Bash")
+    return max([worst, *(scan_staged_diff(args) for args in places)])
+
+
+def mode_git_commit_scan(cmd: str = "", commits: tuple = ("",)) -> int:
     # A crash exits 1, which PreToolUse treats as "allow": an unscanned
     # commit would go through. Anything unexpected here blocks instead.
     # A single regex scan of one long line can run for minutes, so a check
@@ -770,7 +879,7 @@ def mode_git_commit_scan() -> int:
     try:
         # Armed inside try, so an alarm that fires right away is caught here.
         signal.setitimer(signal.ITIMER_REAL, remaining)
-        return scan_staged_diff()
+        return scan_commits(cmd, commits)
     except ScanDeadline:
         return block_unscanned_commit(SCAN_TOO_SLOW)
     except Exception as e:  # fail closed on purpose
@@ -802,12 +911,12 @@ def split_long_line(line: str) -> list[str]:
         start += step
 
 
-def scan_staged_diff() -> int:
+def scan_staged_diff(place: list[str]) -> int:
     import subprocess
 
     try:
         result = subprocess.run(
-            ["git", "diff", "--cached", "--no-color"],
+            ["git", *place, "diff", "--cached", "--no-color"],
             capture_output=True, timeout=GIT_DIFF_TIMEOUT_SEC,
         )
     except subprocess.TimeoutExpired:
@@ -817,7 +926,8 @@ def scan_staged_diff() -> int:
     except FileNotFoundError:
         return 0  # no git: the commit itself cannot run either
     if result.returncode != 0:
-        return 0
+        # The hook may look at a wrong place (a glob, a relative path after cd).
+        return block_unscanned_commit(UNKNOWN_PLACE) if place else 0
     raw = result.stdout
     if not raw:
         return 0

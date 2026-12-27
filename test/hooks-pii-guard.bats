@@ -384,3 +384,75 @@ sys.exit(pg.main())' "$GUARD" "$payload_commit"
   run run_guard "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/app/package-lock.json\",\"content\":\"author: ${addr}\"}}"
   [ "$output" = "2" ]
 }
+
+# --- 場所を指した commit（git -C <dir> commit）---
+#
+# commit する先のリポジトリの差分を検査する。フックの今いる場所の差分だけを
+# 見ると、別の場所への commit が検査されずに通る。
+
+make_staged_repo() {  # $1=dir $2=中身
+  git init -q "$1"
+  printf '%s\n' "$2" > "$1/n.txt"
+  git -C "$1" add n.txt
+}
+
+setup_places() {
+  make_staged_repo "$TEST_TMPDIR/clean" "hello"
+  make_staged_repo "$TEST_TMPDIR/dirty" "連絡先 $addr"
+}
+
+run_place_guard() {  # $1=コマンドの文
+  CMD="$1" python3 -c 'import json,os; print(json.dumps({"tool_name":"Bash","tool_input":{"command":os.environ["CMD"]}}))' \
+    | (cd "$TEST_TMPDIR/clean" && PII_GUARD_LOG="$LOG" python3 "$GUARD" 2>&1)
+}
+
+@test "git -C <dir> commit: 指した場所の差分の個人情報を止める" {
+  setup_places
+  d="$TEST_TMPDIR/dirty"
+  for c in "git -C $d commit -m x" "git -C '$d' commit -m x" \
+    "git -c user.name='a b' -C \"$d\" commit -m x" \
+    "git --no-pager -C $d commit -m x" \
+    "git --git-dir=$d/.git --work-tree=$d commit -m x" \
+    "git --git-dir $d/.git commit -m x" \
+    "R=$d; git -C \$R commit -m x" \
+    "R=$TEST_TMPDIR; W=\$R/dirty; git -C \"\${W}\" commit -m x" \
+    "git commit -m x && git -C $d commit -m y" \
+    "R=\"$TEST_TMPDIR\"/dirty; git -C \$R commit -m x" \
+    "git -C \$(git -C $d rev-parse --show-toplevel) commit -m x" \
+    "git -C \"\$(dirname \$(pwd))\" commit -m x" \
+    "git -C $TEST_TMPDIR/dir* commit -m x" \
+    "cd $TEST_TMPDIR && git -C dirty commit -m x" \
+    "bash -c \"git -C \\\"$d\\\" commit -m x\"" \
+    "git -C $d \\"$'\n'" commit -m x" "git \\"$'\n'" -C $d commit -m x" \
+    "git -c user.name=\"a \\\"b c\\\"\" -C $d commit -m x" \
+    "git --attr-source HEAD -C $d commit -m x" \
+    "git -C $TEST_TMPDIR/clean commit -m 'fix for $addr'" \
+    "echo $addr > a.txt; git -C $TEST_TMPDIR/clean add a.txt; git -C $TEST_TMPDIR/clean commit -m x"; do
+    run run_place_guard "$c"
+    [ "$status" -eq 2 ] || { echo "通った: $c"; return 1; }
+  done
+}
+
+@test "git -C <dir> commit: 個人情報が無い場所なら通す" {
+  setup_places
+  d="$TEST_TMPDIR/clean"
+  for c in "git -C $d commit -m x" "git -c user.name=a -C '$d' commit -m x" \
+    "R=$d; git -C \$R commit -m x" "git commit -m x" \
+    "R=\"$d\"; echo; R=$d; git -C \$R commit -m x" \
+    "git -C $TEST_TMPDIR/dirty commit-graph write" \
+    "git -C $TEST_TMPDIR/dirty log --oneline" "git -C $TEST_TMPDIR/dirty show commit"; do
+    run run_place_guard "$c"
+    [ "$status" -eq 0 ] || { echo "止まった: $c: $output"; return 1; }
+  done
+}
+
+@test "git -C: 場所が読み取れない commit は止める" {
+  setup_places
+  for c in 'git -C $NO_SUCH_PLACE commit -m x' 'git -C $(pwd) commit -m x' \
+    'git -C `pwd` commit -m x' 'R=/a; R=/b; git -C $R commit -m x' \
+    'for d in /a /b; do git -C $d commit -m x; done'; do
+    run run_place_guard "$c"
+    [ "$status" -eq 2 ] || { echo "通った: $c"; return 1; }
+    printf '%s\n' "$output" | grep -qF '絶対パス'
+  done
+}
