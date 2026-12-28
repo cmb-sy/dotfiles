@@ -31,11 +31,11 @@ LIVE = re.compile(r'以前|以降|時点|なら|場合|とき|使わない|同�
 # Every md a skill loads, not only SKILL.md: shared specs, references and
 # done-criteria are read at run time too, so the rule applies there as well.
 #
-# synced/ is the exception: those skills come down from claude.ai, are
+# synced/ and .trash/ are the exception: those skills come down from claude.ai, are
 # overwritten by the next sync, and are not authored here. Holding them to a
 # rule about how this repo writes skills fails a check nobody can fix.
 for path in sorted(pathlib.Path(sys.argv[1]).rglob('*.md')):
-    if 'synced' in path.parts:
+    if {'synced', '.trash'} & set(path.parts):
         continue
     for num, line in enumerate(path.read_text().splitlines(), 1):
         bare = re.sub(r'`[^`]*`', '', line)

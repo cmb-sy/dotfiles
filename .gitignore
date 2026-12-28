@@ -15,6 +15,7 @@ docs/superpowers/specs/*
 # Skills synced down from claude.ai. Written by the sync, overwritten by it,
 # and shared with the other account -- nothing here is authored in this repo.
 claude/skills/synced/
+claude/skills/.trash/
 
 claude/skills/pptx-dev/scripts/.venv/
 claude/skills/pptx-dev/scripts/uv.lock

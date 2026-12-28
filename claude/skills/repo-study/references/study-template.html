@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 検査が読む 2 行。commit は 40 桁。GitHub の remote が無いときは repo-url の content を空にする。 -->
+<meta name="repo-commit" content="{{COMMIT}}">
+<meta name="repo-url" content="{{REPO_URL}}">
+<title>{{REPO_NAME}} を理解する</title>
+<!--
+  使い方
+  - 二重の波かっこで囲んだ所をすべて埋める。属性の中（href、data-ref、aria-label）にもある。
+  - 「くり返す」と書いた部品は、必要な数だけ写して増やす。使わない部品は消す。
+  - 章の id（summary map flows base reasons risks where unknown）は変えない。中身を空にしない。
+  - id は 1 つのページで重ねない。外の画像・フォント・スクリプトは読み込まない。
+  - 本文に写す文字の < > & は &lt; &gt; &amp; と書く。
+-->
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --text: #33413a; --head: #063b26; --main: #0b5d3b; --mute: #5d6963;
+  --panel: #f2f5f3; --soft: #dcebe3; --line: #cfd8d3; --edge: #b5c4bc;
+  --solid: #0b5d3b; --on-solid: #ffffff;
+  --red: #b3304a; --red-text: #8f1f37; --red-bg: #fae8eb;
+  --sans: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Noto Sans JP', 'Hiragino Sans', monospace;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #101814; --text: #d3ddd7; --head: #edf4f0; --main: #86cba9; --mute: #9dada4;
+    --panel: #19231e; --soft: #1d3a2c; --line: #33433a; --edge: #52665b;
+    --solid: #1a7650; --on-solid: #ffffff;
+    --red: #e0758b; --red-text: #f5adbb; --red-bg: #3a1d25;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 24px; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.9 var(--sans); overflow-wrap: anywhere; line-break: strict;
+}
+a { color: var(--main); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: 3px solid var(--main); outline-offset: 2px; border-radius: 3px;
+}
+
+/* layout */
+.toc {
+  position: fixed; inset: 0 auto 0 0; width: 256px; padding: 40px 24px; overflow-y: auto;
+  background: var(--panel); font-size: 15px; line-height: 1.6;
+}
+.toc strong { display: block; margin-bottom: 16px; color: var(--head); }
+.toc ol { margin: 0; padding: 0; list-style: none; }
+.toc a { display: block; padding: 6px 0; color: var(--text); text-decoration: none; }
+.toc a:hover { color: var(--main); text-decoration: underline; }
+.toc ol ol { padding-left: 16px; font-size: 14px; }
+.toc ol ol a { padding: 3px 0; color: var(--mute); }
+main { margin-left: 256px; padding: 64px 48px 120px; }
+main > * { max-width: 780px; margin-inline: auto; }
+
+/* text */
+h1, h2, h3 { color: var(--head); font-weight: 700; line-height: 1.45; text-wrap: pretty; }
+h1 { margin: 0; font-size: 36px; }
+h2 { margin: 0 0 20px; font-size: 28px; }
+h3 { margin: 56px 0 12px; font-size: 21px; }
+h4 { margin: 32px 0 8px; font-size: 17px; line-height: 1.5; color: var(--head); }
+p { margin: 0 0 20px; }
+section { margin-top: 88px; padding-top: 32px; border-top: 2px solid var(--head); }
+section > :last-child { margin-bottom: 0; }
+main ul, main section > ol { margin: 0 0 20px; padding-left: 1.4em; }
+main li { margin-bottom: 8px; }
+code { font: 0.88em/1.6 var(--mono); background: var(--panel); border-radius: 4px; padding: 2px 5px; }
+.lead { font-size: 19px; line-height: 1.8; color: var(--head); }
+.defs.about { margin: 28px 0 0; font-size: 15px; line-height: 1.7; }
+
+/* definition list: page facts, terms, cause and effect */
+.defs { display: grid; grid-template-columns: 9em minmax(0, 1fr); margin: 0 0 24px; }
+.defs dt, .defs dd { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.defs dt { padding-right: 16px; font-weight: 700; color: var(--head); }
+
+/* evidence */
+.ref { display: inline-block; max-width: 100%; font: 13px/1.6 var(--mono); color: var(--main); text-decoration-thickness: 1px; }
+.refs { margin: -8px 0 24px; font-size: 14px; line-height: 1.7; color: var(--mute); }
+.refs .ref { margin-right: 10px; }
+
+/* figure */
+figure { margin: 28px 0 32px; }
+figcaption { margin-top: 10px; font-size: 15px; line-height: 1.7; color: var(--mute); }
+.scroll { overflow-x: auto; }
+.swipe { display: none; }
+svg.fig { display: block; width: 760px; margin-inline: auto; font-family: var(--sans); }
+.fig rect { fill: var(--panel); stroke: var(--edge); stroke-width: 1.5; }
+.fig .frame { fill: none; stroke: var(--main); stroke-dasharray: 6 5; }
+.fig .accent { fill: var(--solid); stroke: var(--solid); }
+.fig .outside { fill: var(--bg); stroke-dasharray: 5 4; }
+.fig text { fill: var(--text); font-size: 13px; }
+.fig .name { fill: var(--head); font-size: 15px; font-weight: 700; }
+.fig .mid { text-anchor: middle; }
+.fig .group { fill: var(--main); font-size: 14px; font-weight: 700; }
+.fig .on { fill: var(--on-solid); }
+.fig .arrow { fill: none; stroke: var(--mute); stroke-width: 2; marker-end: url(#arrow-head); }
+.fig .arrow.weak { stroke-dasharray: 5 4; }
+.fig .arrow.key { stroke: var(--main); stroke-width: 3; marker-end: url(#arrow-head-key); }
+#arrow-head path { fill: var(--mute); }
+#arrow-head-key path { fill: var(--main); }
+.defs-only { position: absolute; width: 0; height: 0; }
+
+/* flow steps */
+main .steps { margin: 24px 0 28px; padding: 0; list-style: none; counter-reset: step; }
+.steps > li { position: relative; margin: 0; padding: 0 0 24px 52px; counter-increment: step; }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 0; width: 32px; height: 32px;
+  border-radius: 50%; background: var(--solid); color: var(--on-solid);
+  font-size: 15px; font-weight: 700; line-height: 32px; text-align: center;
+}
+.steps > li:not(:last-child)::after {
+  content: ''; position: absolute; left: 15px; top: 38px; bottom: 6px; width: 2px; background: var(--edge);
+}
+.steps b { display: block; color: var(--head); }
+.steps p { margin: 0 0 4px; }
+.steps .refs { margin: 0; }
+
+/* table */
+table { width: 100%; margin: 24px 0 28px; border-collapse: collapse; font-size: 15px; line-height: 1.7; }
+th, td { padding: 12px 16px 12px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+thead th { word-break: keep-all; overflow-wrap: normal; color: var(--head); border-bottom: 2px solid var(--head); }
+tbody th { color: var(--head); }
+
+/* callouts */
+.note { margin: 24px 0 28px; padding: 16px 20px; border-radius: 6px; background: var(--soft); font-size: 16px; line-height: 1.8; }
+.note > b:first-child { display: block; color: var(--head); }
+.note p { margin: 0 0 8px; }
+.note > :last-child { margin-bottom: 0; }
+.note.guess { background: none; border: 2px dashed var(--main); }
+.note.caution { background: var(--red-bg); }
+.note.mismatch { background: none; border: 2px dashed var(--red); }
+.note.caution > b:first-child, .note.mismatch > b:first-child { color: var(--red-text); }
+
+/* code and details */
+pre {
+  margin: 0; padding: 16px 20px; overflow-x: auto; border-radius: 6px; background: var(--panel);
+  font: 14px/1.7 var(--mono); tab-size: 4; overflow-wrap: normal;
+}
+pre code { padding: 0; background: none; font: inherit; }
+details { margin: 24px 0 28px; border: 1px solid var(--edge); border-radius: 6px; }
+summary { padding: 12px 20px; cursor: pointer; font-weight: 700; color: var(--main); }
+details > div { padding: 4px 20px 16px; }
+details > div > :last-child { margin-bottom: 0; }
+
+@media (max-width: 1140px) {
+  .toc { position: static; width: auto; padding: 24px 48px; }
+  .toc strong { margin-bottom: 8px; }
+  .toc > ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .toc ol ol { display: none; }
+  main { margin-left: 0; padding-top: 48px; }
+}
+@media (max-width: 856px) { .swipe { display: block; } }
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  .toc { padding: 20px; }
+  .toc a { padding: 8px 0; }
+  main { padding: 36px 20px 80px; }
+  h1 { font-size: 28px; }
+  h2 { font-size: 24px; }
+  h3 { margin-top: 44px; font-size: 19px; }
+  .lead { font-size: 17px; }
+  section { margin-top: 64px; padding-top: 24px; }
+  .defs { grid-template-columns: minmax(0, 1fr); }
+  .defs dt { padding: 12px 0 0; border: 0; }
+  .defs dd { padding: 0 0 12px; }
+  /* Each row becomes a block; data-label supplies the column name. */
+  table, tbody, tr, tbody th, td { display: block; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody tr { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  tbody th, td { padding: 0; border: 0; }
+  tbody th { font-size: 16px; }
+  td { margin-top: 6px; }
+  td::before { content: attr(data-label); display: block; font-size: 13px; line-height: 1.5; color: var(--mute); }
+}
+@media print {
+  body { font-size: 10.5pt; line-height: 1.7; }
+  .toc { position: static; width: auto; padding: 0 0 16px; background: none; }
+  .swipe { display: none; }
+  main { margin: 0; padding: 0; }
+  main > * { max-width: none; }
+  section { margin-top: 32pt; }
+  svg.fig { width: 100%; }
+  h2, h3, h4 { break-after: avoid; }
+  figure, .note, tr, .steps > li { break-inside: avoid; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  details::details-content { content-visibility: visible; block-size: auto; }
+  .note, pre, .fig, .steps > li::before { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+
+<!-- 矢じりの形。どの図からも使うので、ページに 1 つだけ置く。図ごとに写さない。 -->
+<svg class="defs-only" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="arrow-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+    <marker id="arrow-head-key" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
+  </defs>
+</svg>
+
+<!-- 目次。章の名前は変えない。「主な処理」の下の小さい目次は、流れの見出しと同じ数だけ li をくり返す。 -->
+<nav class="toc" aria-label="目次">
+  <strong>{{REPO_NAME}}</strong>
+  <ol>
+    <li><a href="#summary">1 分の要約</a></li>
+    <li><a href="#map">全体の図</a></li>
+    <li><a href="#flows">主な処理</a>
+      <ol>
+        <li><a href="#flow-1">{{FLOW_TITLE}}</a></li>
+      </ol>
+    </li>
+    <li><a href="#base">土台</a></li>
+    <li><a href="#reasons">設計の理由</a></li>
+    <li><a href="#risks">危ない所</a></li>
+    <li><a href="#where">直すときの入口</a></li>
+    <li><a href="#unknown">分からなかったこと</a></li>
+  </ol>
+</nav>
+
+<main>
+<header>
+  <h1>{{REPO_NAME}} を理解する</h1>
+  <!-- このページが何をどこまで読んで書かれたか。範囲を絞っていなければ「リポジトリ全体」と書く。 -->
+  <dl class="defs about">
+    <dt>読んだ時点</dt><dd>{{READ_DATE}}、commit <code>{{COMMIT_SHORT}}</code></dd>
+    <dt>範囲</dt><dd>{{SCOPE}}</dd>
+    <dt>読んだ量</dt><dd>全文 {{N_READ}} 件、流し読み {{N_SKIM}} 件、対象外 {{N_SKIP}} 件</dd>
+  </dl>
+</header>
+
+<section id="summary">
+  <h2>1 分の要約</h2>
+  <!-- lead: 章の結論を 1〜2 文で。どの章でも h2 のすぐ下に 1 つだけ置く。 -->
+  <p class="lead">{{SUMMARY_LEAD}}</p>
+  <p>{{SUMMARY_BODY}}</p>
+  <h3>先に知っておく言葉</h3>
+  <!-- defs: 言葉と説明の組。このリポジトリだけの言葉を選ぶ。dt と dd の組をくり返す。dt は 8 字ほどまで。 -->
+  <dl class="defs">
+    <dt>{{TERM}}</dt><dd>{{TERM_MEANING}}</dd>
+  </dl>
+</section>
+
+<section id="map">
+  <h2>全体の図</h2>
+  <p class="lead">{{MAP_LEAD}}</p>
+  <!--
+    figure: 図。図 1 つに言いたいことを 1 つ。箱は 7 個ほどまでにし、増えるなら図を分ける。
+    寸法
+    - viewBox の幅は 760 で固定する。高さは中身に合わせて変える。等倍で出るので、数字がそのまま px になる。
+    - 箱の名前（class="name"）は 15px。全角 1 字が 15、半角 1 字が 9 ほど。左右に 12 ずつ空ける。
+      箱の幅 150 なら全角 8 字、176 なら 10 字、192 なら 11 字まで。
+    - 箱の説明は 13px。全角 1 字が 13、半角 1 字が 8 ほど。幅 150 で 9 字、176 で 11 字、192 で 12 字まで。
+    - 入らないときは文字を小さくせず、言葉を短くするか箱を広げる。text は自動で折り返さない。
+    - 高さ 64 の箱では、名前を箱の上端 +27、説明を +49 に置く。名前だけなら +38。
+    - 横に並ぶ箱の間は 64 以上。矢印の説明を置くなら「字数 × 13 + 32」以上。縦の間は 56 以上。
+    - 矢印の終わりは箱の辺の 3 手前で止める。線は箱と文字の上を通さない。
+    部品
+    - 箱: rect だけ。中心になる箱は class="accent" と、文字に on を足す（図に 1 つ）。リポジトリの外の物は class="outside"。
+    - グループ: class="frame" の枠を箱より先に書き、名前（class="group"）を枠の中の左上に置く。枠と箱は 20 以上空ける。
+    - 矢印: class="arrow" が呼び出し、weak を足すと読み込みや参照、key を足すと一番追ってほしい道筋。曲げるときは M x y V y H x。
+    - aria-label に、図を見なくても分かる 1 文を書く。
+  -->
+  <figure>
+    <p class="swipe refs">図は横に動かせます</p>
+    <div class="scroll" tabindex="0" role="group" aria-label="全体の図">
+      <svg class="fig" viewBox="0 0 760 424" role="img" aria-label="{{FIG_ALT}}">
+        <rect class="frame" x="206" y="16" width="546" height="296" rx="8"/>
+        <text class="group" x="226" y="44">{{GROUP_NAME}}</text>
+
+        <rect class="outside" x="4" y="80" width="150" height="64" rx="6"/>
+        <text class="name mid" x="79" y="107">{{BOX_USER}}</text>
+        <text class="mid" x="79" y="129">{{BOX_USER_NOTE}}</text>
+
+        <rect x="230" y="80" width="176" height="64" rx="6"/>
+        <text class="name mid" x="318" y="107">{{BOX_ENTRY}}</text>
+        <text class="mid" x="318" y="129">{{BOX_ENTRY_NOTE}}</text>
+
+        <rect class="accent" x="536" y="80" width="192" height="64" rx="6"/>
+        <text class="name mid on" x="632" y="107">{{BOX_CORE}}</text>
+        <text class="mid on" x="632" y="129">{{BOX_CORE_NOTE}}</text>
+
+        <rect x="230" y="224" width="176" height="64" rx="6"/>
+        <text class="name mid" x="318" y="251">{{BOX_CONFIG}}</text>
+        <text class="mid" x="318" y="273">{{BOX_CONFIG_NOTE}}</text>
+
+        <rect x="536" y="224" width="192" height="64" rx="6"/>
+        <text class="name mid" x="632" y="251">{{BOX_STORE}}</text>
+        <text class="mid" x="632" y="273">{{BOX_STORE_NOTE}}</text>
+
+        <rect class="outside" x="536" y="352" width="192" height="64" rx="6"/>
+        <text class="name mid" x="632" y="379">{{BOX_OUT}}</text>
+        <text class="mid" x="632" y="401">{{BOX_OUT_NOTE}}</text>
+
+        <path class="arrow key" d="M154 112 H227"/>
+        <path class="arrow key" d="M406 112 H533"/>
+        <text class="mid" x="468" y="100">{{ARROW_CALL}}</text>
+        <path class="arrow key" d="M632 144 V221"/>
+        <text x="646" y="188">{{ARROW_SAVE}}</text>
+        <path class="arrow weak" d="M318 224 V147"/>
+        <text x="332" y="190">{{ARROW_CONFIG}}</text>
+        <path class="arrow" d="M632 288 V349"/>
+        <text x="646" y="336">{{ARROW_OUT}}</text>
+
+        <!-- 凡例。使った線の種類だけ残す。 -->
+        <path class="arrow key" d="M4 372 H44"/><text x="54" y="377">主な道筋</text>
+        <path class="arrow" d="M134 372 H174"/><text x="184" y="377">呼び出し</text>
+        <path class="arrow weak" d="M264 372 H304"/><text x="314" y="377">読み込み</text>
+      </svg>
+    </div>
+    <figcaption>{{FIG_CAPTION}}</figcaption>
+  </figure>
+  <p>{{MAP_BODY}}</p>
+  <!--
+    refs: 根拠。段落・表・図のすぐ後ろに置く。ref をくり返す。文の途中に ref だけを置いてもよい。
+    data-ref は「パス:始め-終わり」。1 行なら「パス:12」と #L12、ファイル全体なら行を付けず # も付けない。
+    見える文字は data-ref と同じにする。href のパスだけを URL 用に変換する（/ はそのまま）。
+    GitHub の remote が無いときは a をやめ、<span class="ref" data-ref="...">...</span> にする。
+  -->
+  <p class="refs">根拠 <a class="ref" data-ref="{{REF_PATH}}:{{REF_START}}-{{REF_END}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{REF_PATH_URL}}#L{{REF_START}}-L{{REF_END}}">{{REF_PATH}}:{{REF_START}}-{{REF_END}}</a></p>
+
+  <h3>フォルダの役割</h3>
+  <!--
+    table: 同じ項目を並べて比べるとき。4 列まで。tr をくり返す。
+    狭い画面では 1 行が 1 つの塊になるので、td の data-label に列の名前を必ず書く。
+  -->
+  <table>
+    <thead><tr><th scope="col">場所</th><th scope="col">役割</th><th scope="col">いつ見るか</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>{{DIR}}</code></th><td data-label="役割">{{DIR_ROLE}}</td><td data-label="いつ見るか">{{DIR_WHEN}}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="flows">
+  <h2>主な処理</h2>
+  <p class="lead">{{FLOWS_LEAD}}</p>
+
+  <!-- 流れ 1 つ分。h3 から次の h3 の前までをくり返す。id は flow-1、flow-2 と続け、目次にも足す。 -->
+  <h3 id="flow-1">{{FLOW_TITLE}}</h3>
+  <p>{{FLOW_INTRO}}</p>
+  <!-- steps: 順に起きること。li をくり返す。b に起きること、p に中身、refs に根拠。9 段を超えるなら流れを分ける。 -->
+  <ol class="steps">
+    <li>
+      <b>{{STEP_TITLE}}</b>
+      <p>{{STEP_BODY}}</p>
+      <p class="refs"><a class="ref" data-ref="{{STEP_PATH}}:{{STEP_LINE}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{STEP_PATH_URL}}#L{{STEP_LINE}}">{{STEP_PATH}}:{{STEP_LINE}}</a></p>
+    </li>
+  </ol>
+
+  <h4>要になるコード</h4>
+  <p>{{CODE_INTRO}}</p>
+  <!-- code: コードの抜粋。15 行ほどまで。省いた所は … と書く。鍵や個人情報は写さない。 -->
+  <figure>
+    <pre tabindex="0"><code>{{CODE}}</code></pre>
+    <figcaption>{{CODE_CAPTION}} <a class="ref" data-ref="{{CODE_PATH}}:{{CODE_START}}-{{CODE_END}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{CODE_PATH_URL}}#L{{CODE_START}}-L{{CODE_END}}">{{CODE_PATH}}:{{CODE_START}}-{{CODE_END}}</a></figcaption>
+  </figure>
+
+  <h4>失敗したとき</h4>
+  <p>{{FLOW_FAILURE}}</p>
+</section>
+
+<section id="base">
+  <h2>土台</h2>
+  <p class="lead">{{BASE_LEAD}}</p>
+  <!-- 動かす場所、設定、鍵の置き場所、CI、配備など。話題ごとに h3 と段落と refs をくり返す。 -->
+  <h3>{{BASE_TITLE}}</h3>
+  <p>{{BASE_BODY}}</p>
+  <p class="refs">根拠 <a class="ref" data-ref="{{FILE_PATH}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{FILE_PATH_URL}}">{{FILE_PATH}}</a></p>
+  <!-- details: 飛ばしても先へ進める細かい話だけを入れる。結論や注意は入れない。summary は中身が分かる名前にする。 -->
+  <details>
+    <summary>{{DETAIL_TITLE}}</summary>
+    <div>
+      <p>{{DETAIL_BODY}}</p>
+    </div>
+  </details>
+</section>
+
+<section id="reasons">
+  <h2>設計の理由</h2>
+  <p class="lead">{{REASONS_LEAD}}</p>
+  <!-- 判断 1 つ分。h3 から refs までをくり返す。h3 は「なぜ〜か」の形にする。 -->
+  <h3>{{REASON_TITLE}}</h3>
+  <p>{{REASON_BODY}}</p>
+  <!-- PR・issue・commit を根拠にするときは ref を使わず、ふつうのリンクにする。 -->
+  <p class="refs">出どころ <a href="{{SOURCE_URL}}">{{SOURCE_NAME}}</a></p>
+  <!-- note guess: 書かれた根拠が無く、コードから読み取った推測。そう考えた手がかりも書く。 -->
+  <div class="note guess"><b>推測</b><p>{{GUESS}}</p></div>
+</section>
+
+<section id="risks">
+  <h2>危ない所</h2>
+  <p class="lead">{{RISKS_LEAD}}</p>
+  <!-- 危ない所 1 つ分。h3 から refs までをくり返す。影響の大きい順に並べる。 -->
+  <h3>{{RISK_TITLE}}</h3>
+  <dl class="defs">
+    <dt>起きる条件</dt><dd>{{RISK_WHEN}}</dd>
+    <dt>起きること</dt><dd>{{RISK_EFFECT}}</dd>
+    <dt>避け方</dt><dd>{{RISK_AVOID}}</dd>
+  </dl>
+  <p class="refs">根拠 <a class="ref" data-ref="{{RISK_PATH}}:{{RISK_LINE}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{RISK_PATH_URL}}#L{{RISK_LINE}}">{{RISK_PATH}}:{{RISK_LINE}}</a></p>
+  <!-- note caution: 知らずに触ると壊れること。1 つの章に 2 つまで。 -->
+  <div class="note caution"><b>注意</b><p>{{CAUTION}}</p></div>
+  <!-- note mismatch: 文書とコードが食い違う所。両方の根拠を示し、どちらが実際の動きかを書く。 -->
+  <div class="note mismatch"><b>食い違い</b><p>{{MISMATCH}}</p></div>
+</section>
+
+<section id="where">
+  <h2>直すときの入口</h2>
+  <p class="lead">{{WHERE_LEAD}}</p>
+  <!-- 「最初に開く所」には ref を入れる。 -->
+  <table>
+    <thead><tr><th scope="col">やりたいこと</th><th scope="col">最初に開く所</th><th scope="col">一緒に直す所</th><th scope="col">確かめ方</th></tr></thead>
+    <tbody>
+      <tr>
+        <th scope="row">{{TASK}}</th>
+        <td data-label="最初に開く所"><a class="ref" data-ref="{{TASK_PATH}}:{{TASK_LINE}}" href="{{REPO_URL}}/blob/{{COMMIT}}/{{TASK_PATH_URL}}#L{{TASK_LINE}}">{{TASK_PATH}}:{{TASK_LINE}}</a></td>
+        <td data-label="一緒に直す所">{{TASK_ALSO}}</td>
+        <td data-label="確かめ方">{{TASK_VERIFY}}</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="unknown">
+  <h2>分からなかったこと</h2>
+  <p class="lead">{{UNKNOWN_LEAD}}</p>
+  <!-- 何が分からないか、どこまで調べたか、何を見れば分かるかを 1 項目にまとめる。li をくり返す。 -->
+  <ul>
+    <li>{{UNKNOWN_ITEM}}</li>
+  </ul>
+  <h3>全文を読んでいないファイル</h3>
+  <!-- coverage.tsv の skim と unread を、理由ごとにまとめる。1 件も無ければ「ありません」と書く。 -->
+  <p>{{NOT_READ}}</p>
+</section>
+</main>
+</body>
+</html>
