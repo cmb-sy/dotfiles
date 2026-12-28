@@ -305,10 +305,12 @@ ref() {
   fi
 }
 
+CSP="<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">"
+
 # page [html]: a page that passes. Its own evidence is line 14, the html starts at line 15.
 page() {
   {
-    printf '<!DOCTYPE html>\n<html lang="ja"><head><meta charset="utf-8">\n'
+    printf '<!DOCTYPE html>\n<html lang="ja"><head><meta charset="utf-8">%s\n' "$CSP"
     printf '<meta name="repo-commit" content="%s">\n<meta name="repo-url" content="%s">\n' "$SHA" "$URL"
     printf '</head><body>\n'
     for id in summary map flows base reasons risks where unknown; do
@@ -556,7 +558,7 @@ ng() {
   edit '/id="map"/s|<p>本文</p>||'
   ng 'map'
   page
-  edit '/id="map"/s|本文| \&nbsp;　<!-- 本文 --><style>.a{}</style><script>1</script>|'
+  edit '/id="map"/s|本文| \&nbsp;　<!-- 本文 --><style>.a{}</style>|'
   ng 'map'
 }
 
@@ -656,8 +658,7 @@ EOF
 <img alt="" src="data:image/png;base64,AAAA" srcset="data:image/png;base64,AAAA 2x, data:image/png;base64,BBBB 3x">
 <svg><defs><marker id="g"/></defs><path marker-end="url(#g)" fill="none"/><use href="#g"/><path style="marker-end: url(#g)"/></svg>
 <pre><code>&lt;script src="https://x.example/a.js" integrity="sha384-AAAA" crossorigin="anonymous"&gt; .a { background: url(a.png) } @import "b"</code></pre>
-<a href="https://x.example/">外のページ</a>
-<script>document.title = "x"</script>'
+<a href="https://x.example/">外のページ</a>'
   clean
 }
 
@@ -669,6 +670,39 @@ EOF
   ng '15 行目: リンク先の id が無い: #nope'
   page '<svg><path marker-end="url(#nope)"/></svg>'
   ng '15 行目: リンク先の id が無い: #nope'
+}
+
+@test "動くものと、https と # 以外へのリンクは NG になる" {
+  base
+  while read -r html; do
+    page "$html"
+    ng '15 行目: 動くもの'
+  done <<'EOF'
+<script>document.title = "x"</script>
+<img alt="" src="data:image/png;base64,AAAA" onerror="x()">
+<p OnClick="x()">x</p>
+<iframe></iframe>
+<div srcdoc="x">x</div>
+<form action="https://x.example/"><p>x</p></form>
+<svg><a href="#top"><animate attributeName="href" to="x"/></a></svg>
+<a href="javascript:x()">x</a>
+<a href=" java&#10;script:x()">x</a>
+<a href="data:text/html,x">x</a>
+<a href="http://x.example/">x</a>
+<svg><a xlink:href="javascript:x()"><path/></a></svg>
+EOF
+}
+
+@test "Content-Security-Policy が無い・違う・2 つあれば NG になる" {
+  base
+  page
+  edit '/http-equiv/s/<meta http-equiv[^>]*>//'
+  ng 'Content-Security-Policy'
+  page
+  edit "s/default-src 'none'/default-src */"
+  ng 'Content-Security-Policy'
+  page '<meta http-equiv="refresh" content="0;url=https://x.example/">'
+  ng 'Content-Security-Policy'
 }
 
 @test "根拠の見える文字が data-ref と違えば NG になる" {

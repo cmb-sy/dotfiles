@@ -52,6 +52,23 @@ SECTIONS = ("summary", "map", "flows", "base", "reasons", "risks", "where", "unk
 QUIET = {"h1", "h2", "h3", "h4", "h5", "h6", "script", "style"}
 HREF = ("href", "xlink:href")
 HREF_LOADERS = {"base", "feimage", "image", "link", "script", "use"}
+# The page quotes a repository nobody vouches for, so nothing in it may run.
+ACTIVE = {
+    "animate",
+    "applet",
+    "base",
+    "embed",
+    "form",
+    "frame",
+    "iframe",
+    "object",
+    "script",
+    "set",
+}
+CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "base-uri 'none'; form-action 'none'"
+)
 LINE_RANGE = re.compile(r"(.+):([0-9]{1,9}(?:-[0-9]{1,9})?)", re.DOTALL)
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 CSS_LOAD = re.compile(
@@ -300,6 +317,8 @@ class Page(HTMLParser):
         self.ids = []  # (id, line)
         self.links = []  # (id it points at, line)
         self.loads = []  # (what the browser would fetch, line)
+        self.active = []  # (what could run or lead astray, line)
+        self.csp = []
         self.refs = []
         self.ref = None  # the ref open at this point
         self.plain = []  # (href of a link that is not a ref, line)
@@ -338,6 +357,22 @@ class Page(HTMLParser):
                 self.loads.append((f'<{tag} {name}="{value}">', line))
             elif name == "style" or name in SVG_CSS:
                 self.add_css(value, line)
+        self.add_active(tag, attrs, line)
+
+    def add_active(self, tag, attrs, line):
+        if tag in ACTIVE and not (self.loads and self.loads[-1][1] == line):
+            self.active.append((f"<{tag}>", line))
+        if tag == "meta" and "http-equiv" in attrs:
+            self.csp.append((attrs["http-equiv"].lower(), attrs.get("content")))
+        for name, value in attrs.items():
+            if name.startswith("on") or name == "srcdoc":
+                self.active.append((f"<{tag} {name}>", line))
+            # Browsers drop these characters before they read the scheme.
+            url = re.sub(r"[\x00-\x20]", "", value).lower()
+            is_ref = self.ref and self.ref.line == line  # check_refs looks at those
+            leads = name in HREF and tag in ("a", "area") and not is_ref
+            if leads and not url.startswith(("https://", "#")):
+                self.active.append((f'<a {name}="{value}">', line))
 
     def handle_endtag(self, tag):
         if tag == self.quiet:
@@ -389,6 +424,10 @@ def check_page(page):
     for name, line in page.links:
         if name not in ("", "top") and name not in first and unquote(name) not in first:
             yield f"{line} 行目: リンク先の id が無い: #{name}"
+    if page.csp != [("content-security-policy", CSP)]:
+        yield f"Content-Security-Policy の meta が、ひな形の 1 つと同じではない: {CSP}"
+    for what, line in page.active:
+        yield f"{line} 行目: 動くもの・https と # 以外へのリンクは置けない: {what}"
     for what, line in page.loads:
         yield f"{line} 行目: 外から読み込む: {what}"
 
