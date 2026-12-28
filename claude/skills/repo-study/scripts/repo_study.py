@@ -70,9 +70,19 @@ CSP = (
     "base-uri 'none'; form-action 'none'"
 )
 # A policy only covers what comes after it, and only from inside <head>.
+# Only HTML's own whitespace: any other character there makes a browser close <head>.
 OPENING = re.compile(
-    r'<!DOCTYPE html>\s*<html lang="[\w-]+">\s*<head>\s*<meta charset="utf-8">\s*'
-    r'<meta http-equiv="Content-Security-Policy" content="' + re.escape(CSP) + '">'
+    r"[ \t\r\n\f]*".join(
+        [
+            "<!DOCTYPE html>",
+            r'<html lang="[A-Za-z0-9-]+">',
+            "<head>",
+            '<meta charset="utf-8">',
+            '<meta http-equiv="Content-Security-Policy" content="'
+            + re.escape(CSP)
+            + '">',
+        ]
+    )
 )
 LINE_RANGE = re.compile(r"(.+):([0-9]{1,9}(?:-[0-9]{1,9})?)", re.DOTALL)
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)

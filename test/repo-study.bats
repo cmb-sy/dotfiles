@@ -695,6 +695,20 @@ EOF
   ng '15 行目: 動くもの'
 }
 
+@test "始まりのタグの間に HTML の空白でない文字があれば NG になる" {
+  base
+  for gap in $'\xe3\x80\x80' $'\xc2\xa0' $'\x0b' x; do
+    for tag in '<html' '<head>' '<meta charset' '<meta http-equiv'; do
+      page
+      edit "s/$tag/$gap&/"
+      ng 'Content-Security-Policy'
+    done
+  done
+  page
+  edit "s/<head>/ $(printf '\t')<head> /"
+  clean
+}
+
 @test "同じ属性が 2 つあれば NG になり、ブラウザと同じく先の値を調べる" {
   base
   page '<a href="https://x.example/" href="javascript:x()">x</a>'
