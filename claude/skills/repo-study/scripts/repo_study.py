@@ -69,6 +69,11 @@ CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
     "base-uri 'none'; form-action 'none'"
 )
+# A policy only covers what comes after it, and only from inside <head>.
+OPENING = re.compile(
+    r'<!DOCTYPE html>\s*<html lang="[\w-]+">\s*<head>\s*<meta charset="utf-8">\s*'
+    r'<meta http-equiv="Content-Security-Policy" content="' + re.escape(CSP) + '">'
+)
 LINE_RANGE = re.compile(r"(.+):([0-9]{1,9}(?:-[0-9]{1,9})?)", re.DOTALL)
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 CSS_LOAD = re.compile(
@@ -334,7 +339,11 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         line = self.getpos()[0]
-        attrs = {name: value or "" for name, value in attrs}
+        names = [name for name, _ in attrs]
+        # Browsers keep the first of two attributes with one name.
+        attrs = {name: value or "" for name, value in reversed(attrs)}
+        for name in {name for name in names if names.count(name) > 1}:
+            self.active.append((f"<{tag}> の 2 つ目の {name}", line))
         if attrs.get("id"):
             self.ids.append((attrs["id"], line))
         if tag == "meta":
@@ -344,7 +353,8 @@ class Page(HTMLParser):
             self.filled.setdefault(attrs.get("id"), False)
         if tag in QUIET:
             self.quiet = tag
-        if "data-ref" in attrs or "ref" in attrs.get("class", "").split():
+        is_ref = "data-ref" in attrs or "ref" in attrs.get("class", "").split()
+        if is_ref:
             self.ref = Ref(line, tag, attrs.get("href"), attrs.get("data-ref", ""), [])
             self.refs.append(self.ref)
         elif tag == "a":
@@ -357,9 +367,9 @@ class Page(HTMLParser):
                 self.loads.append((f'<{tag} {name}="{value}">', line))
             elif name == "style" or name in SVG_CSS:
                 self.add_css(value, line)
-        self.add_active(tag, attrs, line)
+        self.add_active(tag, attrs, line, is_ref)
 
-    def add_active(self, tag, attrs, line):
+    def add_active(self, tag, attrs, line, is_ref):
         if tag in ACTIVE and not (self.loads and self.loads[-1][1] == line):
             self.active.append((f"<{tag}>", line))
         if tag == "meta" and "http-equiv" in attrs:
@@ -369,8 +379,8 @@ class Page(HTMLParser):
                 self.active.append((f"<{tag} {name}>", line))
             # Browsers drop these characters before they read the scheme.
             url = re.sub(r"[\x00-\x20]", "", value).lower()
-            is_ref = self.ref and self.ref.line == line  # check_refs looks at those
-            leads = name in HREF and tag in ("a", "area") and not is_ref
+            leads = name in HREF and tag in ("a", "area")
+            leads = leads and not (is_ref and name == "href")  # check_refs has those
             if leads and not url.startswith(("https://", "#")):
                 self.active.append((f'<a {name}="{value}">', line))
 
@@ -399,6 +409,8 @@ class Page(HTMLParser):
 
 
 def check_text(html):
+    if not OPENING.match(html):
+        yield "HTML の始まりから Content-Security-Policy までが、ひな形と違う"
     for no, line in enumerate(html.split("\n"), 1):
         for hit in re.finditer(r"\{\{[^{}]{0,40}(?:\}\})?", line):
             yield (
@@ -424,8 +436,9 @@ def check_page(page):
     for name, line in page.links:
         if name not in ("", "top") and name not in first and unquote(name) not in first:
             yield f"{line} 行目: リンク先の id が無い: #{name}"
-    if page.csp != [("content-security-policy", CSP)]:
-        yield f"Content-Security-Policy の meta が、ひな形の 1 つと同じではない: {CSP}"
+    for name, content in page.csp:
+        if (name, content) != ("content-security-policy", CSP):
+            yield f"ひな形に無い http-equiv の meta がある: {name}"
     for what, line in page.active:
         yield f"{line} 行目: 動くもの・https と # 以外へのリンクは置けない: {what}"
     for what, line in page.loads:

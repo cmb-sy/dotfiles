@@ -691,18 +691,38 @@ EOF
 <a href="http://x.example/">x</a>
 <svg><a xlink:href="javascript:x()"><path/></a></svg>
 EOF
+  page "$(ref a.py:3 a.py#L3)<a href=\"javascript:x()\">x</a>"
+  ng '15 行目: 動くもの'
 }
 
-@test "Content-Security-Policy が無い・違う・2 つあれば NG になる" {
+@test "同じ属性が 2 つあれば NG になり、ブラウザと同じく先の値を調べる" {
+  base
+  page '<a href="https://x.example/" href="javascript:x()">x</a>'
+  ng '<a> の 2 つ目の href'
+  page '<a href="javascript:x()" href="https://x.example/">x</a>'
+  check
+  echo "$output"
+  [ "$status" -eq 3 ]
+  printf '%s\n' "$output" | grep -qF '<a href="javascript:x()">'
+}
+
+@test "Content-Security-Policy が無い・違う・head の先頭に無ければ NG になる" {
   base
   page
   edit '/http-equiv/s/<meta http-equiv[^>]*>//'
   ng 'Content-Security-Policy'
   page
   edit "s/default-src 'none'/default-src */"
+  check
+  [ "$status" -eq 3 ]
+  page
+  edit 's|<head>|<head><style>.a{}</style>|'
+  ng 'Content-Security-Policy'
+  page
+  edit 's|<head>|<head></head><body>|'
   ng 'Content-Security-Policy'
   page '<meta http-equiv="refresh" content="0;url=https://x.example/">'
-  ng 'Content-Security-Policy'
+  ng 'http-equiv'
 }
 
 @test "根拠の見える文字が data-ref と違えば NG になる" {
