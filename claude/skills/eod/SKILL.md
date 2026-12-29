@@ -2,22 +2,23 @@
 name: eod
 description: >-
   1 日の作業を締めたいとき（終業時・日報作成時）に使うオーケストレータ。
-  今日の成果の生成（Slack・GitHub・セッションから） → 翌日デイリーの作成と未完了の行の引き継ぎ → Obsidian vault の commit/push を、途中で何も尋ねずに実行する。
+  今日の成果の生成（Slack・GitHub・セッションから） → 翌日デイリーの作成と未完了の行の引き継ぎ → Obsidian vault の commit/push を、途中で何も尋ねずに実行し、
+  保存を終えた後に、ローカル設定で決めた締めの skill（工数の記入など）へ進む。
   GitHub issue との紐付け（--issues）と、dxp-sync・aitf-sync の画面（--sync）は、付けたときだけ行う。
   その日の締めが止まって成果が空のまま日をまたいだときは、前の平日の成果だけを後追いで作れる（--catch-up）。
-argument-hint: "[--issues] [--sync] [--catch-up [YYYY-MM-DD]] [--exclude <キーワード>...]"
+argument-hint: "[--issues] [--sync] [--no-after] [--catch-up [YYYY-MM-DD]] [--exclude <キーワード>...]"
 user-invocable: true
 ---
 
 その日の作業を1コマンドで締める。
 
 ```
-Step 1 今日の成果 → Step 2 翌日デイリー → Step 3 引き継ぎ → Step 4 commit・push
+Step 1 今日の成果 → Step 2 翌日デイリー → Step 3 引き継ぎ → Step 4 commit・push → Step 5 締めの skill
                                             └ --issues: issue の紐付け
                                             └ --sync: dxp-sync・aitf-sync の画面
 ```
 
-**オプションを付けない実行では、何も尋ねない。** 途中のステップが失敗しても止めずに Step 4 まで進み、理由を完了報告に書く。
+**オプションを付けない実行では、Step 4 まで何も尋ねない。** 途中のステップが失敗しても止めずに Step 4 まで進み、理由を完了報告に書く。質問が出るのは、保存を終えた後の Step 5 だけ。
 
 ## Options
 
@@ -26,6 +27,7 @@ Step 1 今日の成果 → Step 2 翌日デイリー → Step 3 引き継ぎ →
 | `--issues` | 翌日のタスク行を GitHub issue と紐付ける。確認の質問が出る |
 | `--sync` | dxp-sync と aitf-sync を実行し、画面を出す。GitHub と食い違う課題があると、確認の質問が出る |
 | `--exclude <キーワード>...` | 成果の対象から外すプロジェクトを足す。下記デフォルトに **合算** される（デフォルトを置き換えない） |
+| `--no-after` | Step 5 の締めの skill を実行しない |
 | `--catch-up [YYYY-MM-DD]` | 対象日の `## 今日の成果` だけを後追いで作る。日付を省くと前の平日。下記「後追いモード」に従う |
 
 デフォルトで `--exclude siori --exclude generate-video --exclude shindanshi --exclude microsoft-agent-hackathon --exclude kunstSite --exclude dotfiles --exclude body-management --exclude household-accounts` を適用する。
@@ -48,6 +50,7 @@ python3 $HOME/develop/obsidian/03_system/skills/workday/workday.py prev --iso
 | Step 1 成果 | 実施する。概要の更新（daily-log Step 6）は実施しない |
 | Step 2・3 翌日の準備 | 実施しない |
 | Step 4 保存 | **対象日のデイリー 1 ファイルだけ**を add してコミットし push する |
+| Step 5 締めの skill | 実施しない |
 
 `--issues` と `--sync` は、後追いモードでは無視する。
 Step 4 で `add -A` を使わないのは、別のセッションや当日のデイリーの編集中の変更を巻き込まないため。コミットもパスを指定する。
@@ -171,8 +174,8 @@ Step 4 の前に、2 つの skill（`$HOME/develop/obsidian/.claude/skills/{dxp-
 ### Step 4: Obsidian vault を commit & push
 
 eod で生じた vault の全変更（日報・翌日デイリー等）を
-git でコミットし、リモートへ push する。**最後に実行する**（前のステップが一部失敗しても、
-ここまでに生成・更新されたファイルは確実に保存する）。
+git でコミットし、リモートへ push する。前のステップが一部失敗しても、
+ここまでに生成・更新されたファイルは確実に保存する。
 
 **前提:**
 - vault: `$HOME/develop/obsidian`（git リポジトリ、upstream `origin/main`、
@@ -196,6 +199,15 @@ git でコミットし、リモートへ push する。**最後に実行する**
 - vault には作業メモや Slack 引用が含まれうるが、push 先は本人の **private** リポジトリで、
   Obsidian Git プラグインの定期バックアップと同一リモート。新たな公開は発生しない
 - commit せず push だけ、のような中途状態を作らない。commit が成功した時のみ push する
+
+### Step 5: 締めの skill
+
+`~/.config/dotfiles-local/eod.md`（git 管理外のローカル設定）に「保存の後に実行する skill」の節があれば、そこにある skill を、今日を対象に順に実行する。節が無ければ何もしない。
+
+- 先に下の「完了報告」の中身を出してから始める。質問や失敗で、日報の保存と報告を止めないため
+- 外部への登録や投稿の承認は、呼んだ skill の決まりに従う。`/eod` の実行を、その承認とみなさない
+- 今日が土日・祝日なら実行しない
+- 途中で止まったら、理由と、続きから始めるコマンドを伝えて終える
 
 ---
 
