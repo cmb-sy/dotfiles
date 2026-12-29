@@ -146,7 +146,7 @@ git -C $HOME/develop/obsidian commit -m "eod: <対象日> 成果の後追い" --
 
 対象は、翌日デイリーにある issue リンクを持たないタスク行。0 件なら飛ばす。
 
-1. 対象を open issue 一覧（assignee または author が cmb-sy。`/github-issues` list で取る）とタイトル・内容で意味的に照合する
+1. 対象を open issue 一覧（assignee または author が自分。`/github-issues` list で取る）とタイトル・内容で意味的に照合する
    - 一致する issue がある → タスク行に issue リンクを差し込む
    - 候補が複数ある・確信が持てない → `AskUserQuestion`（header: `issue紐付け`）で候補 issue（`#{number} {タイトル}`）を選択肢として提示して確定する。推測で紐付けを確定しない
 2. 一致する issue がないタスクは、`AskUserQuestion`（header: `新規issue`、multiSelect: `true`）で「どのタスクを新規 issue として作成しますか?」と尋ねる。選択肢は該当タスク名（4 件超は複数回に分割）
