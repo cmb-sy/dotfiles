@@ -1,29 +1,24 @@
 #!/usr/bin/env python3
-"""Keep the ollama prompt cache warm for Handy's voice post-processing.
+"""Keep the local LLM's prompt cache warm for Handy's voice post-processing.
 
-Handy sends a 1274-token system prompt with every transcription. Evaluating it
-cold takes about 3.2s on an M1 Pro, against 0.03s when ollama still has the
-prefix cached -- and generation for a short utterance is only 0.25s. So the
-wait after speaking is almost entirely prompt evaluation, and it comes back
-every time the cache lapses between dictations. Measured: 5.2s cold, 0.44s
-warm, same input.
+After a pause between dictations, the prompt cache and the model's memory are
+gone, and the next dictation waits for both. This sends the same prompt on a
+timer so they stay. Run by macos/local.handy-warm.plist, which is installed by
+setup/install.zsh.
 
-This sends one throwaway request on a timer so the prefix stays cached and the
-model stays resident. Run by macos/local.handy-warm.plist, which is
-installed by setup/install.zsh.
+The request has to have the shape Handy sends: one user message, up to the
+place where the transcript goes. A prefix that differs by one character misses
+the cache. So the prompt is read out of Handy's own settings, where
+apply-settings.py has already inlined the glossary.
 
-The prompt is read out of Handy's own settings rather than rebuilt from
-handy/ja_light_tidy.prompt.txt: apply-settings.py inlines the glossary when it
-writes it, and a prompt that differs by even one character is a different
-prefix and would not hit the cache. Reading the live value also means this
-keeps working after the prompt is edited.
+It uses the OpenAI-compatible endpoint, which llama-server and ollama both have.
 
-Exits quietly when warming would be pointless -- Handy not running, a provider
-other than local ollama selected, post-processing off, ollama not up -- so it
-never loads a 3GB model for nothing.
+Exits quietly when warming would be pointless: Handy not running, a provider
+other than the local one selected, or post-processing off.
 """
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -32,8 +27,7 @@ import urllib.error
 import urllib.request
 
 LIB = pathlib.Path(__file__).resolve().parent / "lib" / "voice.sh"
-OLLAMA = "http://localhost:11434"
-KEEP_ALIVE = "30m"      # longer than the timer, so the model never falls out
+SERVER = os.environ.get("HANDY_WARM_SERVER", "http://localhost:11434")
 TIMEOUT = 120           # a cold first run has to evaluate the whole prompt
 LOG_EVERY = 3600        # only report success once an hour; this runs on a timer
 
@@ -110,37 +104,32 @@ def main() -> None:
     body = json.dumps({
         "model": model,
         "stream": False,
-        "keep_alive": KEEP_ALIVE,
-        # A single token is enough to make ollama evaluate and cache the prefix.
-        "options": {"num_predict": 1},
-        "messages": [
-            {"role": "system", "content": prompt},
-            {"role": "user", "content": "ok"},
-        ],
+        # A single token is enough to evaluate and cache the prefix.
+        "max_tokens": 1,
+        "messages": [{"role": "user", "content": prompt.replace("${output}", "")}],
     }).encode()
 
     started = time.time()
     try:
         with urllib.request.urlopen(
-            urllib.request.Request(f"{OLLAMA}/api/chat", body,
+            urllib.request.Request(f"{SERVER}/v1/chat/completions", body,
                                    {"Content-Type": "application/json"}),
             timeout=TIMEOUT,
         ) as response:
-            result = json.load(response)
+            json.load(response)
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as err:
-        # ollama being down is the common case here (not started yet, or
+        # The server being down is the common case here (not started yet, or
         # restarting), so this is worth seeing but not worth alarming about.
         print(f"handy-warm: {type(err).__name__}: {err}", file=sys.stderr)
         sys.exit(0)
 
-    prefill_ms = result.get("prompt_eval_duration", 0) // 1_000_000
     elapsed_ms = int((time.time() - started) * 1000)
 
-    # A warm hit evaluates the prefix in tens of milliseconds; a cold one takes
-    # seconds. Report the cold ones, since a run of them means the timer is not
-    # keeping up with whatever is evicting the cache.
+    # A warm hit takes well under a second; a cold one takes seconds. Report the
+    # cold ones, since a run of them means the timer is not keeping up with
+    # whatever is evicting the cache.
     stamp = pathlib.Path("/tmp/handy-warm.last")
-    was_cold = prefill_ms > 500
+    was_cold = elapsed_ms > 1000
     due = True
     try:
         due = (time.time() - stamp.stat().st_mtime) > LOG_EVERY
@@ -148,7 +137,7 @@ def main() -> None:
         pass
     if was_cold or due:
         state = "cold" if was_cold else "warm"
-        print(f"handy-warm: {state}, prefill {prefill_ms}ms, total {elapsed_ms}ms, {model}")
+        print(f"handy-warm: {state}, {elapsed_ms}ms, {model}")
         stamp.touch()
 
 

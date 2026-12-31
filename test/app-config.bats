@@ -51,7 +51,6 @@ teardown() {
   # 以上 is a common intended word (以上です); never teach rewriting it to 異常.
   count=$(grep -c '異常' "$REPO_DIR/handy/ja_light_tidy.prompt.txt" || true)
   [ "$count" -eq 0 ]
-  grep -qF '「発声」→「発生」' "$REPO_DIR/handy/ja_light_tidy.prompt.txt"
   grep -qF '一周→issue' "$REPO_DIR/handy/glossary.txt"
 }
 

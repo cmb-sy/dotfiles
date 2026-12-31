@@ -119,6 +119,36 @@ voice_script_paths() {
   rm -rf "$TEST_TMPDIR"
 }
 
+# The prefix only hits the cache when it matches what Handy sends: one user
+# message, up to the transcript, on the endpoint the local server has.
+@test "handy-warm sends Handy's own prompt as one user message" {
+  make_tmpdir
+  mkdir -p "$TEST_TMPDIR/bin/lib"
+  cp "$REPO_DIR/bin/handy-warm" "$TEST_TMPDIR/bin/"
+  printf 'HANDY_SETTINGS="%s"\nhandy_running() { return 0; }\n' "$TEST_TMPDIR/s.json" > "$TEST_TMPDIR/bin/lib/voice.sh"
+  printf '%s' '{"settings":{"post_process_enabled":true,"post_process_provider_id":"custom","post_process_models":{"custom":"m"},"post_process_selected_prompt_id":"p","post_process_prompts":[{"id":"p","prompt":"tidy: ${output}"}]}}' > "$TEST_TMPDIR/s.json"
+  run python3 - "$TEST_TMPDIR/bin/handy-warm" <<'PY'
+import http.server, json, os, subprocess, sys, threading
+got = []
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        got.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+env = {**os.environ, "HANDY_WARM_SERVER": f"http://127.0.0.1:{srv.server_port}"}
+subprocess.run([sys.executable, sys.argv[1]], env=env, check=True, stdout=subprocess.DEVNULL)
+path, body = got[0]
+assert len(got) == 1 and path == "/v1/chat/completions", got
+assert body["messages"] == [{"role": "user", "content": "tidy: "}] and body["max_tokens"] == 1, body
+print("shape ok")
+PY
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF 'shape ok'
+  rm -rf "$TEST_TMPDIR"
+}
+
 # %/* leaves the filename when a script is invoked without a slash, which would
 # send the source at <name>/lib/voice.sh.
 # Run the real script, not a copy of its idiom: an inline re-implementation stays
